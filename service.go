@@ -37,6 +37,7 @@ type service struct {
 	ShowRefusal  bool // 借りる要求が断られたとき、応答に入っている理由を表示する
 	HostKeyAlias bool // SSH のホスト鍵を、接続先ではなくインスタンスの ID で覚える
 	BootPrep     bool // 新しく借りたインスタンスが、起動時に自分で KataGo の準備と試運転を始める
+	PackBoot     bool // 起動時のスクリプトの長さに上限があるので、短くまとめて渡す
 
 	ResumeHint  string // 再開にかかる時間の目安
 	BootHint    string // 新しく借りたときの起動にかかる時間の目安
@@ -66,6 +67,8 @@ var svcVast = &service{
 
 	StorageCap:  true,
 	RegisterKey: true,
+	BootPrep:    true,
+	PackBoot:    true,
 
 	ResumeHint:  "30 秒〜1分ほど",
 	BootHint:    "1〜7分",

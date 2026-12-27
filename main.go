@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const version = "3.1.1"
+const version = "3.1.2"
 
 func usage(w io.Writer) {
 	fmt.Fprint(w, `使い方: katago-gaas [コマンド]

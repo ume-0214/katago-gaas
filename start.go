@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	_ "embed"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -17,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 //go:embed remote/remote_setup.sh
@@ -28,17 +31,84 @@ var remoteOnstartScript string
 //go:embed remote/remote_boot_runpod.sh
 var remoteBootRunPodScript string
 
-// renderOnstart は、インスタンスが起動するたびに実行させるスクリプト(ウォッチドッグを組み込んだもの)を作る。
+//go:embed remote/remote_boot_prep.sh
+var remoteBootPrepScript string
+
+// renderOnstart は、インスタンスが起動するたびに実行させるスクリプトを作る。
+// ウォッチドッグの起動に、KataGo の準備と試運転を先に始める部分(remote_boot_prep.sh)を付け足したもの。
 func renderOnstart(cfg *Config) string {
+	return renderWatchdog(cfg) + "\n" + renderBootPrep()
+}
+
+// renderWatchdog は、ウォッチドッグを立ち上げるところまでのスクリプトを作る。
+func renderWatchdog(cfg *Config) string {
 	s := remoteOnstartScript
 	if cfg.svc() == svcRunPod {
 		s = remoteBootRunPodScript
 	}
 	s = strings.ReplaceAll(s, "@IDLE_LIMIT_MIN@", strconv.Itoa(cfg.IdleLimitMin))
 	s = strings.ReplaceAll(s, "@MAX_HOURS@", strconv.Itoa(cfg.MaxHours))
-	// 起動時に始める準備(RunPod)。準備スクリプトは最後に入れる(中身を置き換えの対象にしない)。
-	s = strings.ReplaceAll(s, "@SETUP_STAMP@", setupStamp())
+	return strings.TrimRight(s, "\n") + "\n"
+}
+
+// renderBootPrep は、起動時に KataGo の準備と試運転を始める部分を作る。
+// 準備スクリプトは最後に入れる(中身を置き換えの対象にしない)。
+func renderBootPrep() string {
+	s := strings.ReplaceAll(remoteBootPrepScript, "@SETUP_STAMP@", setupStamp())
 	return strings.ReplaceAll(s, "@SETUP_SCRIPT@", strings.TrimRight(remoteSetupScript, "\n"))
+}
+
+// bootLimit は、vast.ai が受け付ける onstart の長さの上限(文字数)。公式の説明の小さいほうの値。
+const bootLimit = 4048
+
+// packBoot は、起動時のスクリプトを短くまとめる: 注釈の行を除き、gzip で縮め、base64 にして、
+// 元に戻して実行する 1 行のスクリプトにする(vast.ai の onstart の長さの上限に収めるため)。
+// 注釈の行は、行頭(字下げを除く)が # の行。"#!" で始まる行は残す。
+func packBoot(script string) (string, error) {
+	var kept []string
+	for _, line := range strings.Split(script, "\n") {
+		t := strings.TrimLeft(line, " \t")
+		if strings.HasPrefix(t, "#") && !strings.HasPrefix(t, "#!") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	var buf bytes.Buffer
+	zw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	if err != nil {
+		return "", err
+	}
+	if _, err := zw.Write([]byte(strings.Join(kept, "\n"))); err != nil {
+		return "", err
+	}
+	if err := zw.Close(); err != nil {
+		return "", err
+	}
+	return "#!/bin/bash\necho " + base64.StdEncoding.EncodeToString(buf.Bytes()) + " | base64 -d | gunzip | bash\n", nil
+}
+
+// bootPayload は、借りる要求で渡す起動時のスクリプト。
+// 長さに上限のあるサービス(PackBoot)では短くまとめる。それでも上限を超えるときは、
+// 途中で切られてウォッチドッグが動かなくなるのを避けるため、準備を先に始める部分を付けない(準備は SSH でつないでから行う)。
+func bootPayload(cfg *Config) (string, error) {
+	full := renderOnstart(cfg)
+	if rePlaceholder.MatchString(full) {
+		return "", errors.New("置き換えていない目印が残っています")
+	}
+	if !cfg.svc().PackBoot {
+		return full, nil
+	}
+	packed, err := packBoot(full)
+	if err != nil {
+		return "", err
+	}
+	if len(packed) <= bootLimit {
+		return packed, nil
+	}
+	if plain := renderWatchdog(cfg); utf8.RuneCountInString(plain) <= bootLimit {
+		return plain, nil
+	}
+	return "", errors.New("起動時のスクリプトが長すぎます")
 }
 
 // rePlaceholder は置き換え残しの目印("@NAME@" の形)。
@@ -347,8 +417,8 @@ func (s *starter) run() int {
 		s.say("条件に合う GPU が見つかりませんでした。%s", svc.NoOfferHint)
 		return 1
 	}
-	onstart := renderOnstart(cfg)
-	if rePlaceholder.MatchString(onstart) {
+	onstart, err := bootPayload(cfg)
+	if err != nil {
 		// 置き換え残しがあるとウォッチドッグが動かない。借りる前に止める。
 		s.say("自動停止の設定を組み立てられませんでした(プログラムの不具合です)。中止します")
 		return 1
@@ -696,7 +766,11 @@ func setupStamp() string {
 }
 
 // prepRunning は、インスタンスが起動時に始めた準備(BootPrep)が動いている間だけある目印。
-const prepRunning = "/root/.katago-gaas-prep-running"
+// prepLog は、その準備の記録(準備が始まるとできる)。
+const (
+	prepRunning = "/root/.katago-gaas-prep-running"
+	prepLog     = "/root/katago-gaas-prep.log"
+)
 
 // quickCheck は、インスタンスを1回の接続で確かめる。
 //   - up: SSH でつながった
@@ -704,11 +778,14 @@ const prepRunning = "/root/.katago-gaas-prep-running"
 //   - watchdog: ウォッチドッグが動いている
 //
 // インスタンスが起動時に始めた準備が動いている間は、終わるのを待つ(1回の接続で最大 20 秒。まだなら KV_PREP を返すので、つなぎ直して待つ)。
+// 準備がまだ始まっていないように見える間(印も準備の記録も無い)も、1回の接続の中で最大 20 秒待つ。
 // つながるまで、または準備が終わるまで、最大 180 秒待つ。それでも準備が終わらなければ verified は false。
 func (s *starter) quickCheck(id string, cur *addr) (up, verified, watchdog bool) {
-	cmd := fmt.Sprintf("echo KV_UP; n=0; while [ -e %s ] && [ $n -lt 100 ]; do sleep 0.2; n=$((n+1)); done; if [ -e %s ]; then echo KV_PREP; exit 0; fi; "+
+	// 待つのは、起動時の準備が動いている間と、まだ始まってもいない間(印も、準備の記録も無い。
+	// vast.ai では、SSH でつながった後に起動時のスクリプトが動くことがある)。
+	cmd := fmt.Sprintf("echo KV_UP; n=0; while [ $n -lt 100 ] && { [ -e %s ] || { [ ! -e %s ] && [ ! -e %s ]; }; }; do sleep 0.2; n=$((n+1)); done; if [ -e %s ]; then echo KV_PREP; exit 0; fi; "+
 		"if [ \"x$(cat %s 2>/dev/null)\" = x%s ] && [ -x /root/katago/gtp.sh ] && [ -s /root/katago/model.bin.gz ]; then echo KV_VERIFIED; fi; if %s; then echo KV_WATCHDOG; fi; exit 0",
-		prepRunning, prepRunning, verifiedMark, setupStamp(), watchdogCheck)
+		prepRunning, verifiedMark, prepLog, prepRunning, verifiedMark, setupStamp(), watchdogCheck)
 	deadline := time.Now().Add(s.cfg.wait(180 * time.Second))
 	for time.Now().Before(deadline) {
 		if s.cancelled() {

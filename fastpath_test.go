@@ -40,7 +40,9 @@ func (e *env) wantCalls(port int, want ...string) {
 }
 
 var fullResume = []string{"quick", "setup", "gtp", "watchdog", "mark"}
-var fullRent = []string{"connect", "setup", "gtp", "watchdog", "mark"}
+
+// 新しく借りたとき、起動時の準備が済んでいなかった場合(印が無い)の流れ。
+var fullRent = []string{"quick", "setup", "gtp", "watchdog", "mark"}
 
 func TestFastPathResume(t *testing.T) {
 	e := newEnv(t)
@@ -87,15 +89,51 @@ func TestFastPathSecondStart(t *testing.T) {
 	e.wantCreates(rankedOfferIDs[0])
 }
 
-// 新しく借りた直後は、同じ印があっても準備をすべて行う。
-func TestFastPathNeverForNewRental(t *testing.T) {
+// 新しく借りたインスタンスは、起動時に自分で準備と試運転を済ませて印を付ける。
+// 印が付いていれば、つないで準備することも、KataGo を試しに動かすこともしない。
+func TestFastPathNewRentalBootPrepDone(t *testing.T) {
 	e := newEnv(t)
 	e.setMark(rentedPort, setupStamp())
 	wantRC(t, e.app.start(bg), 0)
+	e.wantCalls(rentedPort, "quick")
+	e.wantOutput("準備完了")
+	e.noOutput("つないで準備します")
+	cmd := e.readFile(filepath.Join(e.dir, "quick_cmd"))
+	for _, want := range []string{prepRunning, prepLog, "KV_PREP", "KV_VERIFIED", "KV_WATCHDOG"} {
+		if !strings.Contains(cmd, want) {
+			t.Errorf("確かめるコマンドに %q がありません: %s", want, cmd)
+		}
+	}
+}
+
+// 起動時の準備がまだ動いている間は、つなぎ直して終わるのを待つ。
+func TestFastPathNewRentalBootPrepPending(t *testing.T) {
+	e := newEnv(t)
+	e.setMark(rentedPort, setupStamp())
+	e.writeFile(filepath.Join(e.dir, "prep_pending"), "2\n")
+	wantRC(t, e.app.start(bg), 0)
+	e.wantCalls(rentedPort, "quick", "quick", "quick")
+}
+
+// 起動時の準備が済んでいなければ(印が無い)、つないで準備と試運転をしてから印を付ける。
+func TestFastPathNewRentalBootPrepFailed(t *testing.T) {
+	e := newEnv(t)
+	wantRC(t, e.app.start(bg), 0)
 	e.wantCalls(rentedPort, fullRent...)
+	e.wantOutput("つないで準備します")
 	if got := e.mark(rentedPort); got != setupStamp() {
 		t.Errorf("印 = %q", got)
 	}
+}
+
+// 印が付いていても、ウォッチドッグが動いていなければ使わない(自動停止が効かないため)。
+func TestFastPathNewRentalBootPrepNoWatchdog(t *testing.T) {
+	e := newEnv(t)
+	e.setMark(rentedPort, setupStamp())
+	e.failSSH("watchdog", "")
+	wantRC(t, e.app.start(bg), 1)
+	e.wantCalls(rentedPort, sixWatchdogChecks...)
+	e.wantOutput("ウォッチドッグが動いていません")
 }
 
 // 準備か確認に失敗したインスタンスには印を付けない。
@@ -313,10 +351,18 @@ func TestQuickCheckAndMarkCommands(t *testing.T) {
 		t.Fatalf("ウォッチドッグの確認が入っていません: %q", quickCmd)
 	}
 
+	// インスタンスの /root を手元のフォルダに置き換えて、コマンドを実際に動かす。待つ間隔は短くする(0.2 秒 → 0.01 秒)。
 	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "katago"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	at := func(path string) string { return root + strings.TrimPrefix(path, "/root") }
+	local := func(cmd string) string {
+		return strings.ReplaceAll(strings.ReplaceAll(cmd, "/root/", root+"/"), "sleep 0.2", "sleep 0.01")
+	}
 	sh := func(cmd string) []string {
 		t.Helper()
-		out, err := exec.Command("sh", "-c", strings.ReplaceAll(cmd, "/root/katago", root)).Output()
+		out, err := exec.Command("sh", "-c", local(cmd)).Output()
 		if err != nil {
 			t.Fatalf("コマンドが失敗しました: %v: %s", err, cmd)
 		}
@@ -329,7 +375,7 @@ func TestQuickCheckAndMarkCommands(t *testing.T) {
 			t.Errorf("%s: %v, want %v", name, got, tokens)
 		}
 	}
-	gtp, model := filepath.Join(root, "gtp.sh"), filepath.Join(root, "model.bin.gz")
+	gtp, model := at("/root/katago/gtp.sh"), at("/root/katago/model.bin.gz")
 	write := func(path, body string, mode os.FileMode) {
 		t.Helper()
 		if err := os.WriteFile(path, []byte(body), mode); err != nil {
@@ -339,8 +385,54 @@ func TestQuickCheckAndMarkCommands(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// later は、コマンドが待っている間に(少し後で)f を実行する。
+	later := func(f func()) (wait func()) {
+		done := make(chan struct{})
+		go func() { defer close(done); time.Sleep(150 * time.Millisecond); f() }()
+		return func() { <-done }
+	}
+	timed := func(f func() []string) ([]string, time.Duration) {
+		begin := time.Now()
+		got := f()
+		return got, time.Since(begin)
+	}
 
-	want("empty", quick("false"), "KV_UP")
+	// 起動時の準備がまだ始まっていない(印も準備の記録も無い)間は待つ。始まらないままなら、あきらめて答える。
+	got, d := timed(func() []string { return quick("false") })
+	want("not started", got, "KV_UP")
+	if d < 500*time.Millisecond {
+		t.Errorf("準備が始まるのを待っていません: %v", d)
+	}
+	// 待っている間に準備が始まって終われば、印を確かめて答える。
+	wait := later(func() {
+		write(at(prepRunning), "", 0o644)
+		write(at(prepLog), "prep started\n", 0o644)
+		time.Sleep(150 * time.Millisecond)
+		write(gtp, "#!/bin/sh\n", 0o755)
+		write(model, "model", 0o644)
+		sh(markCmd)
+		os.Remove(at(prepRunning))
+	})
+	want("started late, then done", quick("true"), "KV_UP", "KV_VERIFIED", "KV_WATCHDOG")
+	wait()
+	// 準備が動いている間は待ち、時間内に終わらなければ KV_PREP だけを答える(印があっても、まだ信じない)。
+	write(at(prepRunning), "", 0o644)
+	got, d = timed(func() []string { return quick("true") })
+	want("still running", got, "KV_UP", "KV_PREP")
+	if d < 500*time.Millisecond {
+		t.Errorf("準備が終わるのを待っていません: %v", d)
+	}
+	os.Remove(at(prepRunning))
+	os.Remove(at(verifiedMark))
+	os.Remove(gtp)
+	os.Remove(model)
+
+	// ここからは、準備が動き終わっている(記録がある)ので待たない。
+	got, d = timed(func() []string { return quick("false") })
+	want("empty", got, "KV_UP")
+	if d > 400*time.Millisecond {
+		t.Errorf("待つ必要がないのに待っています: %v", d)
+	}
 	want("watchdog only", quick("true"), "KV_UP", "KV_WATCHDOG")
 	write(gtp, "#!/bin/sh\n", 0o755)
 	write(model, "model", 0o644)
@@ -348,13 +440,21 @@ func TestQuickCheckAndMarkCommands(t *testing.T) {
 	sh(markCmd)
 	want("marked", quick("true"), "KV_UP", "KV_VERIFIED", "KV_WATCHDOG")
 	want("marked, watchdog dead", quick("false"), "KV_UP", "KV_VERIFIED")
+	// 印があれば、準備の記録が無くても待たない(起動時の準備を持たない、以前の版で借りたインスタンス)。
+	os.Remove(at(prepLog))
+	got, d = timed(func() []string { return quick("true") })
+	want("marked, no prep log", got, "KV_UP", "KV_VERIFIED", "KV_WATCHDOG")
+	if d > 400*time.Millisecond {
+		t.Errorf("待つ必要がないのに待っています: %v", d)
+	}
+	write(at(prepLog), "", 0o644)
 	write(model, "", 0o644)
 	want("empty model", quick("false"), "KV_UP")
 	write(model, "model", 0o644)
 	write(gtp, "#!/bin/sh\n", 0o644)
 	want("gtp not executable", quick("false"), "KV_UP")
 	write(gtp, "#!/bin/sh\n", 0o755)
-	write(filepath.Join(root, ".katago-gaas-verified"), "old\n", 0o644)
+	write(at(verifiedMark), "old\n", 0o644)
 	want("old mark", quick("false"), "KV_UP")
 }
 

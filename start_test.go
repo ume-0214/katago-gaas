@@ -1,8 +1,14 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +18,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // 記録した検索結果を月額の見込み順に並べたときの、上位3件。
@@ -397,8 +404,137 @@ func TestStartRentFirst(t *testing.T) {
 			}
 		}
 	}
-	if body.Onstart != renderOnstart(e.cfg) {
-		t.Error("onstart がウォッチドッグのスクリプトではありません")
+	want, err := bootPayload(e.cfg)
+	if err != nil || body.Onstart != want {
+		t.Errorf("onstart が起動時のスクリプトではありません(%v)", err)
+	}
+	if got := unpackBoot(t, body.Onstart); got != stripComments(renderOnstart(e.cfg)) {
+		t.Error("onstart を元に戻したものが、起動時のスクリプトと一致しません")
+	}
+}
+
+// unpackBoot は、短くまとめた起動時のスクリプトを元に戻す。
+func unpackBoot(t *testing.T, packed string) string {
+	t.Helper()
+	b64, ok := strings.CutPrefix(packed, "#!/bin/bash\necho ")
+	b64, ok2 := strings.CutSuffix(b64, " | base64 -d | gunzip | bash\n")
+	if !ok || !ok2 {
+		t.Fatalf("まとめ方が想定と違います: %.80q", packed)
+	}
+	raw, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+// stripComments は、注釈の行(行頭が #。"#!" は除く)を除く。
+func stripComments(s string) string {
+	var kept []string
+	for _, line := range strings.Split(s, "\n") {
+		if t := strings.TrimLeft(line, " \t"); strings.HasPrefix(t, "#") && !strings.HasPrefix(t, "#!") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.Join(kept, "\n")
+}
+
+// vast.ai に渡す起動時のスクリプトは、長さの上限に収まり、元に戻すと文法の正しいスクリプトになる。
+// 中身は、ウォッチドッグの起動と、準備を先に始める部分(準備スクリプトを含む)。
+func TestBootPayloadVast(t *testing.T) {
+	cfg := newEnv(t).cfg
+	cfg.IdleLimitMin, cfg.MaxHours = 17, 9
+	packed, err := bootPayload(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(packed) > bootLimit {
+		t.Errorf("長さ %d が上限 %d を超えています", len(packed), bootLimit)
+	}
+	t.Logf("長さ %d / 上限 %d", len(packed), bootLimit)
+	s := unpackBoot(t, packed)
+	for _, want := range []string{
+		"\nIDLE_LIMIT_MIN=17\n", "\nMAX_HOURS=9\n", "CONTAINER_API_KEY", "nohup setsid /root/watchdog.sh",
+		"\nPREP=" + prepRunning + "\n", "\nMARK=" + verifiedMark + "\n", "echo " + setupStamp() + " > " + verifiedMark + "\n",
+		"> " + prepLog + " 2>&1", "set -euo pipefail", "flock", "media\\.katagotraining\\.org", "GTP_EOF",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("%q がありません", want)
+		}
+	}
+	if left := rePlaceholder.FindAllString(s, -1); left != nil {
+		t.Errorf("置き換え残し: %v", left)
+	}
+	// 準備スクリプトは、注釈の行を除いたものがそのまま入っている
+	if !strings.Contains(s, "<<'KATAGO_GAAS_SETUP_EOF'\n"+stripComments(strings.TrimRight(remoteSetupScript, "\n"))+"\nKATAGO_GAAS_SETUP_EOF\n") {
+		t.Error("準備スクリプトが入っていません")
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash がありません")
+	}
+	cmd := exec.Command(bash, "-n")
+	cmd.Stdin = strings.NewReader(s)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("bash -n: %v\n%s", err, out)
+	}
+	// インスタンスの側の戻し方(base64 -d | gunzip)でも同じものになる(最後の bash には渡さない)
+	line, ok := strings.CutSuffix(strings.TrimPrefix(packed, "#!/bin/bash\n"), " | bash\n")
+	if !ok {
+		t.Fatal("まとめ方が想定と違います")
+	}
+	out, err := exec.Command(bash, "-c", line).Output()
+	if err != nil || string(out) != s {
+		t.Errorf("base64 -d | gunzip の結果が一致しません: %v", err)
+	}
+}
+
+// まとめても上限を超えるときは、準備を先に始める部分を付けず、ウォッチドッグだけを渡す(途中で切られないように)。
+// それも上限を超えるなら、借りる前にやめる。埋め込みスクリプトの変数を差し替えるので、並列にしない。
+func TestBootPayloadTooLong(t *testing.T) {
+	oldSetup, oldOnstart := remoteSetupScript, remoteOnstartScript
+	defer func() { remoteSetupScript, remoteOnstartScript = oldSetup, oldOnstart }()
+	var junk strings.Builder
+	sum := sha256.Sum256([]byte("x"))
+	for junk.Len() < 3*bootLimit {
+		sum = sha256.Sum256(sum[:])
+		junk.WriteString("echo " + hex.EncodeToString(sum[:]) + "\n")
+	}
+	remoteSetupScript += junk.String()
+	e := newEnv(t)
+	got, err := bootPayload(e.cfg)
+	if err != nil || got != renderWatchdog(e.cfg) || utf8.RuneCountInString(got) > bootLimit {
+		t.Fatalf("ウォッチドッグだけのスクリプトになっていません(%v, 長さ %d)", err, len(got))
+	}
+	wantRC(t, e.app.start(bg), 0)
+	e.wantCalls(rentedPort, fullRent...)
+
+	remoteOnstartScript += junk.String()
+	e = newEnv(t)
+	if _, err := bootPayload(e.cfg); err == nil {
+		t.Error("長すぎるのにエラーになりません")
+	}
+	wantRC(t, e.app.start(bg), 1)
+	e.wantOutput("自動停止の設定を組み立てられませんでした")
+	e.wantCreates()
+	e.wantNoMutations()
+}
+
+// RunPod には、まとめずにそのまま渡す。
+func TestBootPayloadRunPod(t *testing.T) {
+	cfg := newRunPodEnv(t).cfg
+	got, err := bootPayload(cfg)
+	if err != nil || got != renderOnstart(cfg) {
+		t.Errorf("そのまま渡していません(%v)", err)
 	}
 }
 
