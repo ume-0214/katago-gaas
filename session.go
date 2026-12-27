@@ -60,7 +60,7 @@ func (a *App) runLizzie(ctx context.Context) error {
 }
 
 // session は1回の解析セッション: GPU を用意する → LizzieYzy を起動 → LizzieYzy を閉じたら GPU を停止。
-// 途中で失敗・中断しても、終了時に必ず停止を試みる。停止を確認できなければ破棄する。
+// 途中で失敗・中断しても、終了時に必ず停止を試みる。停止を確認できなければ、停止していないものを破棄する。
 // 終了コード: 0=正常 / 3=すでに起動中 / 4=GPU の借り直しを取りやめた(何も変更していない) / それ以外=異常(停止も破棄も確認できなかった場合を含む)
 func (a *App) session(ctx context.Context) int {
 	// 二重起動を防ぐ(2つ目が1つ目の GPU を止めてしまわないように)。
@@ -97,8 +97,10 @@ func (a *App) session(ctx context.Context) int {
 	a.out.Blank()
 	bg := context.Background()
 	if a.stop(bg, stopOpts{}) != 0 {
-		a.say("停止を確認できなかったため、破棄します。")
-		if a.destroy(bg, stopOpts{}) != 0 {
+		// 止めたいのは GPU の課金なので、破棄するのは停止していないものだけにする。
+		// 停止を確認できているインスタンス(停止中の予備を含む)は、ここでは破棄しない。
+		a.say("停止を確認できなかったため、停止していないインスタンスがあれば破棄します。")
+		if a.destroy(bg, stopOpts{live: true}) != 0 {
 			rc = 1
 		}
 	}

@@ -36,6 +36,7 @@ type Config struct {
 	GPUNames           []string
 	GPU                string // 画面で選んだ GPU の種類(gpuPresets の Name)
 	GPUCustom          bool   // GPU_NAMES で検索する名前を直接指定している(画面の選択は使わない)
+	Spares             bool   // 再開できないとき、ほかの GPU の停止中のインスタンスを使う(USE_SPARES。対応するサービスだけ)
 	ExcludeCountries   []string
 
 	Home       string // ホームフォルダ(SSH の鍵や設定を置く場所の基準)
@@ -76,6 +77,23 @@ func (c *Config) svc() *service {
 		return svcVast
 	}
 	return c.Service
+}
+
+// spares は、停止中のインスタンスを複数持ち、再開できないときに別のインスタンスを使うかどうか。
+// 設定で有効にしていて、使うサービスが対応しているときだけ true。
+func (c *Config) spares() bool { return c.Spares && c.svc().Spares }
+
+// gpuRank は、GPU の名前を、画面で選べる種類の並び順(料金の安い順)の番号にする。どれでもなければ最後。
+func gpuRank(name string) int {
+	name = strings.TrimSpace(name)
+	for n, p := range gpuPresets {
+		for _, x := range p.Names {
+			if strings.EqualFold(x, name) {
+				return n
+			}
+		}
+	}
+	return len(gpuPresets)
 }
 
 // consoleURL は、使うサービスの管理画面。
@@ -341,6 +359,15 @@ func loadConfigMode(defDir string, getenv func(string) string, lenient bool) (cf
 			return nil, warns, err
 		}
 		c.Image = svc.Image
+	}
+	switch v := strings.ToLower(get("USE_SPARES", "0")); v {
+	case "1", "on", "true", "yes":
+		c.Spares = true
+	case "0", "off", "false", "no":
+	default:
+		if err := bad("USE_SPARES は 1 か 0 で指定してください: %s", v); err != nil {
+			return nil, warns, err
+		}
 	}
 	if len(c.GPUNames) == 0 {
 		if err := bad("GPU_NAMES が空です"); err != nil {

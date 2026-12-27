@@ -148,10 +148,18 @@ func (a *App) list(ctx context.Context, timeout time.Duration) (*listing, error)
 	if err != nil {
 		return nil, err
 	}
-	if len(l.mine()) > 0 {
+	if mine := l.mine(); len(mine) > 0 {
 		// 結果が不明だった「借りる要求」があれば、一覧に現れたこれがその結果。
 		// ここから先は通常の(確認つきの)停止・破棄・再利用で扱える。
-		a.clearPending()
+		// ただし、要求を出す前からあったインスタンス(停止中の予備)は、その結果ではない。
+		if known, ok := a.pendingKnown(); ok || !a.cfg.spares() {
+			for n := range mine {
+				if !known[mine[n].ID] {
+					a.clearPending()
+					break
+				}
+			}
+		}
 	}
 	return l, nil
 }
@@ -223,18 +231,33 @@ func (a *App) stopVerified(ctx context.Context, id string) bool {
 
 // destroyAllLabeled は KataGo 用のインスタンスをすべて破棄する。1台失敗しても残りは続ける。
 // 一覧を取得できなければエラー。
-func (a *App) destroyAllLabeled(ctx context.Context) error {
+func (a *App) destroyAllLabeled(ctx context.Context) error { return a.destroyLabeled(ctx, nil) }
+
+// destroyLabeled は KataGo 用のインスタンスのうち、pick が true を返すものを破棄する(pick が nil ならすべて)。
+// KataGo 用でないインスタンスには、pick が何を返しても触らない。
+func (a *App) destroyLabeled(ctx context.Context, pick func(i *Instance) bool) error {
+	_, err := a.destroyPicked(ctx, pick)
+	return err
+}
+
+// destroyPicked は destroyLabeled の本体。破棄しようとしたインスタンスの ID も返す。
+func (a *App) destroyPicked(ctx context.Context, pick func(i *Instance) bool) (tried map[string]bool, err error) {
 	l, err := a.listRetry(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	tried = map[string]bool{}
 	for _, i := range l.mine() {
+		if pick != nil && !pick(&i) {
+			continue
+		}
+		tried[i.ID] = true
 		a.say("インスタンス %s (%s) を破棄します", i.ID, i.actual())
 		if !a.destroyVerified(ctx, i.ID) {
 			a.say("インスタンス %s の破棄をまだ確認できません", i.ID)
 		}
 	}
-	return nil
+	return tried, nil
 }
 
 // stopAllLabeled は KataGo 用のインスタンスをすべて停止する。停止を確認できないものは破棄する。
@@ -364,8 +387,59 @@ func (c *Config) pendingPath() string {
 	return filepath.Join(c.StateDir, "pending_create"+c.svc().Suffix+".txt")
 }
 
-func (a *App) markPending(offerID string, now time.Time) error {
-	return os.WriteFile(a.cfg.pendingPath(), []byte(fmt.Sprintf("%d %s\n", now.Unix(), offerID)), 0o600)
+// markPending は記録を作る。known は、要求を出す前からある KataGo 用のインスタンスの ID(停止中の予備)。
+// 記録の 2 行目に残し、「一覧に現れた」の判断から外す。
+func (a *App) markPending(offerID string, now time.Time, known ...string) error {
+	text := fmt.Sprintf("%d %s\n", now.Unix(), offerID)
+	if len(known) > 0 {
+		text += "known " + strings.Join(known, ",") + "\n"
+	}
+	return os.WriteFile(a.cfg.pendingPath(), []byte(text), 0o600)
+}
+
+// pendingKnown は、記録に残っている「要求を出す前からあったインスタンス」の ID。記録が無ければ空。
+// 記録を読めなかったときは ok = false(どれが前からあったものか分からない)。
+func (a *App) pendingKnown() (known map[string]bool, ok bool) {
+	known = map[string]bool{}
+	b, err := os.ReadFile(a.cfg.pendingPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return known, true
+	}
+	if err != nil {
+		return known, false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "known ")
+		if !ok {
+			continue
+		}
+		for _, id := range strings.Split(rest, ",") {
+			if id = strings.TrimSpace(id); id != "" {
+				known[id] = true
+			}
+		}
+	}
+	return known, true
+}
+
+// pendingUnresolved は、結果が不明な「借りる要求」の記録が有効で、一覧 l にその結果らしいインスタンスが
+// 見えていないかどうか。見えていなければ、記録が無効になるまでの残り時間を返す(何も変更しない)。
+func (a *App) pendingUnresolved(l *listing, now time.Time) (left time.Duration, ok bool) {
+	left, ok = a.pendingLeft(now)
+	if !ok {
+		return 0, false
+	}
+	known, readable := a.pendingKnown()
+	if !readable && a.cfg.spares() {
+		// 停止中の予備と、要求の結果とを見分けられない。安全側(未解決)に倒す。
+		return left, true
+	}
+	for _, i := range l.mine() {
+		if !known[i.ID] {
+			return 0, false
+		}
+	}
+	return left, true
 }
 
 // clearPending は記録を解消する。消せないときは、期限切れの内容で上書きする。
@@ -411,10 +485,15 @@ func (a *App) pendingLeft(now time.Time) (left time.Duration, ok bool) {
 }
 
 // sayPending は、結果が不明な要求が残っていることを伝える。
-func (a *App) sayPending(left time.Duration) {
+// spares は、要求を出す前からあったインスタンス(停止中の予備)が一覧に見えているかどうか。
+func (a *App) sayPending(left time.Duration, spares bool) {
 	min := int(left/time.Minute) + 1
 	a.say("【注意】直前の「GPU を借りる要求」の結果を確認できていません(通信の失敗など)。")
-	a.say("いまは KataGo 用のインスタンスは見当たりませんが、遅れて現れる可能性があります。")
+	if spares {
+		a.say("いまは新しく借りたインスタンスは見当たりませんが、遅れて現れる可能性があります。")
+	} else {
+		a.say("いまは KataGo 用のインスタンスは見当たりませんが、遅れて現れる可能性があります。")
+	}
 	a.say("%d 分ほど待ってから「停止」を実行して確認してください: %s", min, a.cfg.consoleURL())
 }
 

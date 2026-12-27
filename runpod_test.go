@@ -40,6 +40,9 @@ type mockPod struct {
 	sshWait  int  // 接続先が現れるまでの、個別取得の回数
 	noSSH    bool // 接続先がいつまでも現れない
 	staleGet int  // 再開した後、この回数の個別取得には前回の接続先を返す
+	refuse   int  // 0 以外なら、この Pod の起動の要求をこの状態コードで断る
+
+	cost float64 // 0 以外なら、一覧に載せる 1 時間あたりの料金
 }
 
 type mockRunPod struct {
@@ -67,6 +70,7 @@ type mockRunPod struct {
 	staleUptime float64 // そのときに返す稼働時間
 	catalogEdit func(gpus map[string]map[string]any)
 	onCreate    func(id string, port int) // Pod を借りる要求を受け付けたときに呼ぶ(起動時の準備の代わり)
+	onDelete    func(id string)           // Pod を破棄する要求を受け付けたときに呼ぶ
 }
 
 func newMockRunPod(t *testing.T) *mockRunPod {
@@ -188,6 +192,9 @@ func (p *mockPod) set(o map[string]any) map[string]any {
 	o["id"], o["name"], o["status"] = p.id, p.name, p.status
 	o["gpu"].(map[string]any)["id"] = p.gpu
 	o["startedAt"] = p.started.UTC().Format(time.RFC3339Nano)
+	if p.cost > 0 {
+		o["cost"] = p.cost
+	}
 	if p.status != "RUNNING" {
 		o["actions"] = rpFixtureActionsExited
 	}
@@ -364,6 +371,9 @@ func (m *mockRunPod) handle(r *http.Request, body []byte) (status int, reply []b
 	case "show":
 		return 200, m.renderShow(p), false
 	case "delete":
+		if m.onDelete != nil {
+			m.onDelete(id)
+		}
 		if !m.deleteNoop {
 			delete(m.pods, id)
 		}
@@ -386,6 +396,9 @@ func (m *mockRunPod) handle(r *http.Request, body []byte) (status int, reply []b
 	case "start":
 		if m.startStatus != 0 {
 			return m.startStatus, rpErrorBody(m.t, m.startStatus), false
+		}
+		if p.refuse != 0 {
+			return p.refuse, rpErrorBody(m.t, p.refuse), false
 		}
 		// 再開のたびにポートが変わる
 		p.oldPort, p.port = p.port, p.port+100

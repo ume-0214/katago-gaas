@@ -38,6 +38,9 @@ nav:
       - コマンドライン: cli.md
   - 設計:
       - 構成と処理の流れ: internals.md
+      - GPU を借りる処理: internals-renting.md
+      - KataGo の準備とウォッチドッグ: internals-instance.md
+      - 停止と破棄の確認: internals-stopping.md
       - ビルドとテスト・確認状況: development.md
 
 plugins:

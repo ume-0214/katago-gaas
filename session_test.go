@@ -84,9 +84,27 @@ func TestSessionStopFailsThenDestroyCommand(t *testing.T) {
 	e.m.stopNever = true
 	e.m.destroyIgnore = 6 // stop の中の破棄はすべて失敗する
 	wantRC(t, e.app.session(bg), 0)
-	e.wantOutput("停止を確認できなかったため、破棄します")
+	e.wantOutput("停止を確認できなかったため、停止していないインスタンスがあれば破棄します")
 	e.wantOutput("破棄を確認しました")
 	e.assertAllDestroyed()
+}
+
+// 停止を確認できなかったときに破棄するのは、停止していないものだけ。停止中のインスタンスは巻き込まない
+// (起動できずに終わったセッションが、たまたま一覧を取得できなかっただけで、残してあるインスタンスを消さない)。
+func TestSessionFallbackKeepsStoppedInstances(t *testing.T) {
+	e := newEnv(t)
+	e.m.add(1, "katago", "stopped")
+	e.m.add(2, "katago", "stopped")
+	e.m.onRequest = func(kind string, n int) {
+		if kind == "list" && n == 2 { // 起動の一覧・停止の一覧の次(停止の最後の確認)だけ失敗させる
+			e.m.update(func() { e.m.listFail = 1 })
+		}
+	}
+	wantRC(t, e.app.session(bg), 1)
+	e.wantOutput("複数あります")
+	e.wantOutput("停止を確認できませんでした")
+	e.wantOutput("停止していないインスタンスは残っていません。停止中のインスタンス 2 台は残しています")
+	e.wantNoMutations()
 }
 
 func TestSessionCannotStopOrDestroy(t *testing.T) {

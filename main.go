@@ -8,11 +8,12 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"time"
 )
 
-const version = "3.1.2"
+const version = "3.2.0"
 
 func usage(w io.Writer) {
 	fmt.Fprint(w, `使い方: katago-gaas [コマンド]
@@ -21,7 +22,7 @@ func usage(w io.Writer) {
   session   GPU を用意して LizzieYzy を起動し、閉じたら GPU を停止する
   start     GPU を用意するだけ(停止中なら再開、無ければ新しく借りる)
   stop      GPU を停止する(ディスクは残す。次回は短い時間で再開できる)
-  destroy   インスタンスを破棄する(課金を完全に止める)
+  destroy   インスタンスを破棄する(課金を完全に止める)。後ろにインスタンスの ID を並べると、それだけを破棄する
   status    いまの状態と残高を表示する
   version   バージョンを表示する
 
@@ -46,12 +47,17 @@ func run(args []string, getenv func(string) string, stdout io.Writer) int {
 	}
 	name := args[0]
 	afterClose := false
+	var only []string // destroy で、破棄するインスタンスを ID で指定したとき
 	for _, x := range args[1:] {
-		if x != "--after-close" {
+		switch {
+		case x == "--after-close":
+			afterClose = true // ウィンドウが閉じられた後に、裏で後始末として呼ばれた
+		case name == "destroy" && !strings.HasPrefix(x, "-") && reAliasID.MatchString(x):
+			only = append(only, x)
+		default:
 			usage(stdout)
 			return 2
 		}
-		afterClose = true // ウィンドウが閉じられた後に、裏で後始末として呼ばれた
 	}
 	switch name {
 	case "version", "--version":
@@ -130,9 +136,9 @@ func run(args []string, getenv func(string) string, stdout io.Writer) int {
 		return others(app.stop(bg, stopOpts{settle: afterClose}))
 	case "destroy":
 		if !afterClose {
-			app.watchSignals(nil, false, "destroy")
+			app.watchSignals(nil, false, "destroy", only...) // 引き継ぐ先でも、同じインスタンスだけを破棄する
 		}
-		return others(app.destroy(bg, stopOpts{settle: afterClose}))
+		return others(app.destroy(bg, stopOpts{settle: afterClose, only: only}))
 	default:
 		return others(app.status(bg))
 	}
@@ -157,7 +163,8 @@ func openLog(path string) *os.File {
 //     後始末が間に合わない。すぐに停止を要求し、確認は別プロセス(afterCmd)に引き継ぐ。
 //
 // handleInterrupt が false のとき、Ctrl+C は既定どおりその場で終了する。
-func (a *App) watchSignals(cancel context.CancelFunc, handleInterrupt bool, afterCmd string) {
+// afterArgs は afterCmd に付ける引数(破棄するインスタンスの ID)。
+func (a *App) watchSignals(cancel context.CancelFunc, handleInterrupt bool, afterCmd string, afterArgs ...string) {
 	sigs := termSignals()
 	if !closeKills && !handleInterrupt {
 		return
@@ -173,7 +180,7 @@ func (a *App) watchSignals(cancel context.CancelFunc, handleInterrupt bool, afte
 		var once sync.Once
 		for sig := range c {
 			if closeKills && sig != os.Interrupt {
-				once.Do(func() { a.emergency(afterCmd, cancel) })
+				once.Do(func() { a.emergency(afterCmd, cancel, afterArgs...) })
 				continue
 			}
 			if cancel == nil {
@@ -192,10 +199,11 @@ func (a *App) watchSignals(cancel context.CancelFunc, handleInterrupt bool, afte
 
 // emergency は、このプログラムがまもなく強制終了されるときの処置。
 // 確認つきの後始末を別プロセスに引き継ぎ、使っているインスタンスにはすぐ停止を要求する。
-func (a *App) emergency(afterCmd string, cancel context.CancelFunc) {
+// afterArgs は引き継ぐ先に渡す引数(破棄するインスタンスを ID で指定していたときの、その ID)。
+func (a *App) emergency(afterCmd string, cancel context.CancelFunc, afterArgs ...string) {
 	spawned := false
 	if exe, err := os.Executable(); err == nil {
-		spawned = spawnDetachedFn(exe, afterCmd, "--after-close") == nil
+		spawned = spawnDetachedFn(exe, append([]string{afterCmd, "--after-close"}, afterArgs...)...) == nil
 	}
 	var wg sync.WaitGroup
 	if id := a.active(); id != "" && afterCmd == "stop" {

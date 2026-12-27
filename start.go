@@ -141,10 +141,16 @@ type starter struct {
 	cancelMark string          // 開始時の「中止の合図」の印
 
 	ownID         string // この実行で動かし始めたインスタンス(無ければ空)。準備が終わるまでは終了時に後始末する
-	ownKind       string // "new"(新しく借りた → 破棄する) / "resumed"(再開した → 停止する)
+	ownKind       string // "new"(新しく借りた → 破棄する) / "resumed"(再開した → 停止する) / "prepared"(準備まで終えた後に中止された → 停止する)
 	createPending bool   // 借りる要求を出したが、結果をまだ確かめていない
 	ready         bool
 	failKind      string // "local"(手元の問題) / "machine"(インスタンス側の問題)
+
+	// 停止中のインスタンスを複数持つ動き方(USE_SPARES)のときだけ使う。
+	spare   bool            // その動き方で進めている
+	keep    map[string]bool // 借りる前からある KataGo 用のインスタンス(借りる要求の結果として扱わず、後始末でも破棄しない)
+	abortRC int             // resumeSpare が resumeAbort を返したときの終了コード
+	rented  string          // rentNew で借りた GPU の種類
 }
 
 // start は GPU で KataGo を使える状態にする。
@@ -231,6 +237,9 @@ func (s *starter) run() int {
 		return s.cancelRC()
 	}
 	mine := l.mine()
+	if cfg.spares() {
+		return s.runSpares(mine)
+	}
 	if len(mine) > 1 {
 		s.say("label=%s のインスタンスが複数あります。「破棄」を実行してからやり直してください:", cfg.Label)
 		for _, i := range mine {
@@ -267,6 +276,18 @@ func (s *starter) run() int {
 		}
 		if s.cancelled() {
 			return s.cancelRC()
+		}
+		if exists {
+			// 結果が不明な借りる要求の記録が、このインスタンスが見えていても残っているのは、このインスタンスが
+			// 要求より前からあったとき(停止中の予備)。要求が遅れて通ると 2 台が同時に動くので、
+			// 動いているものをそのまま使う場合のほかは、確認できるまで何もしない。
+			inUse := cur.IntendedStatus != "stopped" && cfg.matchesGPU(cur.GPUName)
+			known, _ := s.pendingKnown()
+			if left, ok := s.pendingLeft(time.Now()); ok && known[cur.ID] && !inUse {
+				s.sayPending(left, true)
+				s.say("確認が取れるまで、起動する操作はできません。")
+				return 1
+			}
 		}
 		if exists && !cfg.matchesGPU(cur.GPUName) {
 			// 選んでいる GPU と違う種類のインスタンスが残っている。黙って再開も破棄もせず、尋ねてから借り直す。
@@ -381,20 +402,32 @@ func (s *starter) run() int {
 		}
 	}
 
-	// --- 新しく借りる(月額の見込みが安い順に最大3件試す) ---
+	rc, _ := s.rentNew()
+	return rc
+}
+
+// rentNew は新しく借りて準備する(月額の見込みが安い順に最大3件試す)。
+// noGPU は、借りられる候補が無かったか、どの候補でも準備できなかったとき true(ほかの手段を試す余地がある)。
+func (s *starter) rentNew() (rc int, noGPU bool) {
+	cfg := s.cfg
+	svc := cfg.svc()
+	consoleURL := cfg.consoleURL()
+	bg := context.Background()
+	end := func(rc int) (int, bool) { return rc, false }
+
 	if s.cancelled() {
-		return s.cancelRC()
+		return end(s.cancelRC())
 	}
 	if left, ok := s.pendingLeft(time.Now()); ok {
 		// 前回の借りる要求が通っているかもしれない。確認できるまでは重ねて借りない。
-		s.sayPending(left)
+		s.sayPending(left, len(s.keep) != 0)
 		s.say("確認が取れるまで、新しく借りる操作はできません。")
-		return 1
+		return end(1)
 	}
 	bad, err := s.loadBadMachines(time.Now())
 	if err != nil {
 		s.say("避けるマシンの記録を読めません: %s", cfg.badMachinesPath())
-		return 1
+		return end(1)
 	}
 	if svc.StorageCap {
 		s.say("GPU を探しています(上限: GPU $%s/時、ディスク $%s/GB・月)", cfg.MaxPrice, cfg.MaxStoragePrice)
@@ -404,10 +437,10 @@ func (s *starter) run() int {
 	offers, err := s.api.SearchOffers(s.ctx, 120*time.Second)
 	if err != nil {
 		if s.ctx.Err() != nil {
-			return s.cancelRC()
+			return end(s.cancelRC())
 		}
 		s.say("GPU の検索に失敗しました")
-		return 1
+		return end(1)
 	}
 	cands := rankOffers(offers, bad, cfg, 3)
 	if len(cands) == 0 {
@@ -415,18 +448,24 @@ func (s *starter) run() int {
 			s.say("%s", ex.whyNoOffers())
 		}
 		s.say("条件に合う GPU が見つかりませんでした。%s", svc.NoOfferHint)
-		return 1
+		return 1, true
 	}
 	onstart, err := bootPayload(cfg)
 	if err != nil {
 		// 置き換え残しがあるとウォッチドッグが動かない。借りる前に止める。
 		s.say("自動停止の設定を組み立てられませんでした(プログラムの不具合です)。中止します")
-		return 1
+		return end(1)
 	}
+	// 借りる前からあるインスタンス。借りる要求の結果が分からなかったときに、これらを結果と取り違えない。
+	var keepIDs []string
+	for id := range s.keep {
+		keepIDs = append(keepIDs, id)
+	}
+	sort.Strings(keepIDs)
 
 	for _, o := range cands {
 		if s.cancelled() {
-			return s.cancelRC()
+			return end(s.cancelRC())
 		}
 		geo := o.Geolocation
 		if geo == "" {
@@ -434,9 +473,9 @@ func (s *starter) run() int {
 		}
 		s.say("借ります: %s  $%.3f/時  %s  (停止中のディスク料金: 月 $%.2f)", o.GPUName, o.DphTotal, geo, o.StorageCost*float64(cfg.DiskGB))
 		// 要求を出す前に記録を作る。結果が分からないまま終わっても、次の操作がそれを知ることができる。
-		if err := s.markPending(o.ID, time.Now()); err != nil {
+		if err := s.markPending(o.ID, time.Now(), keepIDs...); err != nil {
 			s.say("記録を書き込めないため、借りる操作を中止します: %s", cfg.pendingPath())
-			return 1
+			return end(1)
 		}
 		s.createPending = true
 		// 借りる要求は途中で打ち切らない(中断されても、結果を受け取ってから後始末する)。
@@ -462,18 +501,23 @@ func (s *starter) run() int {
 				if err != nil {
 					continue
 				}
-				if m := after.mine(); len(m) > 0 {
-					s.ownID, s.ownKind = m[0].ID, "new"
+				for _, i := range after.mine() {
+					if !s.keep[i.ID] { // 借りる前からあるものは、この要求の結果ではない
+						s.ownID, s.ownKind = i.ID, "new"
+						break
+					}
+				}
+				if s.ownID != "" {
 					break
 				}
 			}
 			// 見つからなくても、後から現れるかもしれないので次は借りない(終了時にもう一度確かめる)
 			if s.ownID == "" {
 				if s.parent.Err() != nil {
-					return s.cancelRC()
+					return end(s.cancelRC())
 				}
 				s.say("借りられたか確認できませんでした。確認してください: %s", consoleURL)
-				return 1
+				return end(1)
 			}
 		default:
 			s.ownID, s.ownKind = id, "new"
@@ -481,20 +525,26 @@ func (s *starter) run() int {
 		s.createPending = false
 		s.clearPending() // どのインスタンスか分かったので、以後は ID で後始末できる
 		s.setActive(s.ownID)
-		_ = os.WriteFile(cfg.KnownHosts, nil, 0o600) // 新しいインスタンスなので、ホスト鍵の記録を作り直す
+		if s.spare && svc.HostKeyAlias {
+			// 停止中のインスタンスのホスト鍵は残し、もう無いインスタンスの分だけ取り除く
+			_ = pruneKnownHosts(cfg.KnownHosts, s.keep)
+		} else {
+			_ = os.WriteFile(cfg.KnownHosts, nil, 0o600) // 新しいインスタンスなので、ホスト鍵の記録を作り直す
+		}
 		s.say("インスタンス %s の起動を待っています(%sかかります)", s.ownID, svc.BootHint)
 		if s.prepare(s.ownID, cfg.BootTimeoutSec, true) && !s.cancelled() {
 			s.ready = true
+			s.rented = o.GPUName
 			s.say("準備完了: %s  $%.3f/時  (インスタンス %s)", o.GPUName, o.DphTotal, s.ownID)
 			s.say("GPU が %d 分使われないか、起動から %d 時間経つと自動で停止します", cfg.IdleLimitMin, cfg.MaxHours)
-			return 0
+			return end(0)
 		}
 		if s.cancelled() {
-			return s.cancelRC() // 破棄は終了時の後始末で行う
+			return end(s.cancelRC()) // 破棄は終了時の後始末で行う
 		}
 		if s.failKind == "local" {
 			s.say("手元の問題のため中止します")
-			return 1
+			return end(1)
 		}
 		s.say("このインスタンスは使えないので破棄します")
 		if err := s.appendBadMachine(o.MachineID, time.Now()); err != nil { // しばらくこのマシンは避ける
@@ -502,13 +552,334 @@ func (s *starter) run() int {
 		}
 		if !s.destroyVerified(bg, s.ownID) {
 			s.say("【警告】インスタンス %s の破棄を確認できませんでした。確認してください: %s", s.ownID, consoleURL)
-			return 1 // 残っているかもしれないので、次は借りない
+			return end(1) // 残っているかもしれないので、次は借りない
 		}
 		s.ownID, s.ownKind = "", ""
 	}
 
 	s.say("どの候補でも準備できませんでした")
+	return 1, true
+}
+
+// --- 停止中のインスタンスを複数持つ動き方(USE_SPARES) ---
+//
+// 停止中のインスタンスを GPU の種類ごとに残しておき、選んでいる GPU のインスタンスの再開を断られたら、
+// 新しく借りる前に、ほかの停止中のインスタンスを順に再開してみる。
+// 同時に動かすのは1台だけ。起動を断られたことがすぐ分かるサービス(service.Spares)だけで使う。
+
+// resumeSpare の結果。
+const (
+	resumeReady   = iota // 準備できた
+	resumeRefused        // 起動を断られた(インスタンスは停止中のまま残っている)
+	resumeGone           // 使えなかったので破棄した(または、もう無かった)
+	resumeAbort          // これ以上は進めない(終了コードは abortRC)
+)
+
+func (s *starter) runSpares(mine []Instance) int {
+	cfg := s.cfg
+	bg := context.Background()
+	consoleURL := cfg.consoleURL()
+	s.spare = true
+	s.keep = map[string]bool{}
+
+	var live, idle []Instance
+	for _, i := range mine {
+		if i.stopped() {
+			idle = append(idle, i)
+		} else {
+			live = append(live, i)
+		}
+	}
+	if len(live) > 1 {
+		s.say("label=%s のインスタンスのうち、停止していないものが複数あります。「停止」か「破棄」を実行してからやり直してください:", cfg.Label)
+		for _, i := range live {
+			s.say("  %s %s %s", i.ID, i.actual(), i.intended())
+		}
+		return 1
+	}
+	if len(live) == 1 {
+		cur, exists := live[0], true
+		id := cur.ID
+		// 停止の途中なら、止まりきるまで待つ(最大 90 秒)
+		if cur.IntendedStatus == "stopped" {
+			s.say("インスタンス %s が停止の途中なので、止まるのを待ちます", id)
+			deadline := time.Now().Add(cfg.wait(90 * time.Second))
+			for time.Now().Before(deadline) && !cur.stopped() {
+				if s.cancelled() {
+					return s.cancelRC()
+				}
+				s.snooze(3 * time.Second)
+				l2, err := s.list(s.ctx, 20*time.Second)
+				if err != nil {
+					continue
+				}
+				i := l2.find(id)
+				if i == nil {
+					exists = false
+					break
+				}
+				cur = *i
+			}
+		}
+		if s.cancelled() {
+			return s.cancelRC()
+		}
+		switch {
+		case !exists:
+		case cur.stopped():
+			idle = append(idle, cur)
+		case cur.IntendedStatus != "stopped" && (cur.ActualStatus == "running" || cur.ActualStatus == "loading" || cur.ActualStatus == "created"):
+			// 動いている → そのまま使う(選んでいる GPU と違っても、止めて切り替えることはしない)
+			if !cfg.matchesGPU(cur.GPUName) {
+				s.say("動作中のインスタンス %s の GPU は %s です(選んでいる GPU: %s)。切り替えるには、「停止」を実行してから起動してください", id, cur.GPUName, cfg.gpuLabel())
+			}
+			s.say("動作中のインスタンス %s (%s) を使います", id, cur.actual())
+			s.setActive(id)
+			if s.prepare(id, cfg.BootTimeoutSec, false) && !s.cancelled() {
+				s.ready = true
+				s.say("準備完了: インスタンス %s", id)
+				return 0
+			}
+			if s.cancelled() {
+				return s.cancelRC() // このインスタンスは止めない(止めるのは合図を出した側)
+			}
+			s.say("動作中のインスタンスを使えませんでした。「停止」か「破棄」を実行してからやり直してください")
+			return 1
+		default:
+			s.say("使えない状態のインスタンス %s (%s) が残っているので破棄します", id, cur.actual())
+			if !s.destroyVerified(bg, id) {
+				s.say("【警告】破棄を確認できませんでした。確認してください: %s", consoleURL)
+				return 1
+			}
+		}
+	}
+
+	if left, ok := s.pendingLeft(time.Now()); ok {
+		// 直前の借りる要求が通っているかもしれない。停止中のインスタンスを再開すると、遅れて現れたインスタンスと
+		// 2 台が同時に動くおそれがあるので、確認できるまでは起動しない。
+		s.sayPending(left, len(idle) != 0)
+		s.say("確認が取れるまで、起動する操作はできません。")
+		return 1
+	}
+
+	// 停止中のインスタンスを、選んでいる GPU のもの(own)と、それ以外(others)に分ける。
+	// それ以外は、料金の安い種類から試す。
+	var own, others []Instance
+	for _, i := range idle {
+		s.keep[i.ID] = true
+		if cfg.matchesGPU(i.GPUName) {
+			own = append(own, i)
+		} else {
+			others = append(others, i)
+		}
+	}
+	sort.SliceStable(others, func(a, b int) bool { return cheaperSpare(&others[a], &others[b]) })
+
+	refused := map[string]bool{}
+	// resumeAny は list を順に再開してみる。準備できたか、これ以上進めなくなったら done = true。
+	resumeAny := func(list []Instance) (done bool, rc int) {
+		for _, c := range list {
+			switch s.resumeSpare(c) {
+			case resumeReady:
+				return true, 0
+			case resumeAbort:
+				return true, s.abortRC
+			case resumeRefused:
+				refused[c.ID] = true
+			default:
+				delete(s.keep, c.ID)
+			}
+		}
+		return false, 0
+	}
+
+	if done, rc := resumeAny(own); done {
+		return rc
+	}
+	// 選んでいる GPU のインスタンスを再開できなかったときは、借りる前に、ほかの停止中のインスタンスを試す。
+	// 選んでいる GPU のインスタンスがまだ無いときは、先に新しく借りる(GPU を切り替えたときは、こうして増える)。
+	tried := false
+	if len(own) > 0 && len(others) > 0 {
+		s.say("選んでいる GPU(%s)のインスタンスを再開できなかったので、停止中のほかのインスタンスを試します", cfg.gpuLabel())
+		tried = true
+		if done, rc := resumeAny(others); done {
+			return rc
+		}
+	}
+	if len(own) > 0 {
+		s.say("停止中のインスタンスはどれも再開できなかったので、新しく借ります")
+	}
+	rc, noGPU := s.rentNew()
+	if rc == 0 {
+		// 新しく借りられたので、再開を断られたインスタンスのうち、借りたのと同じ種類の GPU のものは破棄する
+		// (同じ GPU を 2 台持たない。種類の違うものは残す)。
+		for _, c := range own {
+			if !refused[c.ID] || !sameGPU(c.GPUName, s.rented) || s.cancelled() {
+				continue
+			}
+			s.say("再開を断られたインスタンス %s は、同じ GPU を新しく借りたので破棄します", c.ID)
+			if s.destroyVerified(s.ctx, c.ID) {
+				delete(s.keep, c.ID)
+			} else if !s.cancelled() {
+				s.say("【注意】インスタンス %s の破棄を確認できませんでした(停止中のディスク料金が掛かり続けます)。あとで「破棄」を実行してください", c.ID)
+			}
+		}
+		if s.cancelled() {
+			// 準備は終わっているが、この片付けの間に中止の合図が届いた。借りた GPU を動かしたままにしない
+			// (終了時の後始末で停止する)。
+			s.ready = false
+			s.ownKind = "prepared"
+			return s.cancelRC()
+		}
+		if n := len(s.keep); n > 0 {
+			s.say("停止中のインスタンス %d 台は、次回のために残しています(1 台ごとにディスク料金が掛かります)", n)
+		}
+		return 0
+	}
+	if !noGPU || tried || len(others) == 0 || s.cancelled() {
+		return rc
+	}
+	s.say("新しく借りられなかったので、停止中のほかのインスタンスを試します")
+	if done, rc := resumeAny(others); done {
+		return rc
+	}
+	s.say("どのインスタンスも起動できませんでした")
 	return 1
+}
+
+// sameGPU は、GPU の種類の名前が同じかどうか(どちらかが空なら、同じとはみなさない)。
+func sameGPU(a, b string) bool {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	return a != "" && strings.EqualFold(a, b)
+}
+
+// cheaperSpare は、停止中のインスタンス a を b より先に試すかどうか。
+// 動かしたときの料金の安い順。料金の分からないものは後ろに回し、画面で選べる種類の並び順、ID の順で決める。
+func cheaperSpare(a, b *Instance) bool {
+	pa, pb := a.DphTotal > 0, b.DphTotal > 0
+	switch {
+	case pa != pb:
+		return pa
+	case pa && a.DphTotal != b.DphTotal:
+		return a.DphTotal < b.DphTotal
+	}
+	if ra, rb := gpuRank(a.GPUName), gpuRank(b.GPUName); ra != rb {
+		return ra < rb
+	}
+	return a.ID < b.ID
+}
+
+// resumeSpare は停止中のインスタンス c を再開して準備する。
+// 起動を断られたインスタンスは破棄せずに残す(次は再開できるかもしれない)。
+func (s *starter) resumeSpare(c Instance) int {
+	cfg := s.cfg
+	svc := cfg.svc()
+	bg := context.Background()
+	id := c.ID
+	abort := func(rc int) int {
+		s.abortRC = rc
+		return resumeAbort
+	}
+	gpu := c.GPUName
+	if gpu == "" {
+		gpu = "GPU"
+	}
+	s.say("停止中のインスタンス %s(%s)を再開します(%sかかります)", id, gpu, svc.ResumeHint)
+	if s.cancelled() {
+		return abort(s.cancelRC())
+	}
+	s.ownID, s.ownKind = id, "resumed"
+	s.setActive(id)
+	startErr := s.api.SetState(s.ctx, 120*time.Second, id, "running")
+	if errors.Is(startErr, errNoFunds) {
+		// どのインスタンスでも同じ理由で断られるので、ここでやめる(終了時の後始末で、止まっていることを確かめる)。
+		s.say("残高が足りないため、再開できませんでした。チャージしてから、もう一度起動してください: %s", svc.BillingURL)
+		return abort(1)
+	}
+	if errors.Is(startErr, errStartRefused) {
+		// 断られたので動いていないはずだが、残しておくインスタンスなので、停止中のままであることを確かめる。
+		inst, err := s.api.ShowInstance(s.ctx, 20*time.Second, id)
+		switch {
+		case err == nil && inst == nil:
+			s.ownID, s.ownKind = "", ""
+			s.say("インスタンス %s は、もうありませんでした", id)
+			return resumeGone
+		case err == nil && inst.stopped():
+		default:
+			if s.cancelled() {
+				return abort(s.cancelRC()) // 後始末で停止する
+			}
+			if !s.stopVerified(bg, id) {
+				s.say("【警告】インスタンス %s が停止していることを確認できませんでした", id)
+				return abort(1) // 後始末で、もう一度停止を試み、だめなら破棄する
+			}
+		}
+		s.ownID, s.ownKind = "", ""
+		s.say("再開を断られました(GPU がほかの利用者に使われています)。このインスタンスは停止中のまま残します")
+		return resumeRefused
+	}
+	if s.prepare(id, cfg.ResumeTimeoutSec, false) && !s.cancelled() {
+		s.ready = true
+		price := ""
+		if c.DphTotal > 0 {
+			price = fmt.Sprintf("  $%.3f/時", c.DphTotal)
+		}
+		s.say("準備完了(再開): %s%s  (インスタンス %s)", gpu, price, id)
+		if !cfg.matchesGPU(c.GPUName) {
+			s.say("選んでいる GPU(%s)とは違う種類のインスタンスを起動しました", cfg.gpuLabel())
+		}
+		s.say("GPU を使わない状態が続くと自動で停止します(時間の設定は、このインスタンスを借りたときの値のまま)")
+		return resumeReady
+	}
+	if s.cancelled() {
+		return abort(s.cancelRC()) // 後始末で停止する
+	}
+	if s.failKind == "local" {
+		s.say("手元の問題のため中止します")
+		return abort(1)
+	}
+	// 起動の要求は通ったのに使えなかった。残しても次も使えないので破棄する。
+	s.say("再開できませんでした。このインスタンスは破棄します")
+	if !s.destroyVerified(bg, id) {
+		s.say("【警告】破棄を確認できませんでした。確認してください: %s", cfg.consoleURL())
+		return abort(1)
+	}
+	s.ownID, s.ownKind = "", ""
+	return resumeGone
+}
+
+// pruneKnownHosts は、ホスト鍵の記録から、keep に無いインスタンスの行を取り除く
+// (ホスト鍵をインスタンスの ID で覚えるサービス用。writeSSHConf の HostKeyAlias と同じ名前で見分ける)。
+// 見分けられない行は残す。
+func pruneKnownHosts(path string, keep map[string]bool) error {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var out []string
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		names, _, _ := strings.Cut(strings.TrimSpace(line), " ")
+		drop := false
+		for _, h := range strings.Split(names, ",") {
+			if id, ok := strings.CutPrefix(h, "katago-gaas-"); ok && !keep[id] {
+				drop = true
+			}
+		}
+		if !drop {
+			out = append(out, line)
+		}
+	}
+	text := strings.Join(out, "\n")
+	if text != "" {
+		text += "\n"
+	}
+	return os.WriteFile(path, []byte(text), 0o600)
 }
 
 // cleanup は準備が完了しなかったときの後始末。中断の合図とは無関係に最後まで進む。
@@ -519,8 +890,12 @@ func (s *starter) cleanup() {
 	bg := context.Background()
 	consoleURL := s.cfg.consoleURL()
 	switch {
-	case s.ownID != "" && s.ownKind == "resumed":
-		s.say("準備が完了しなかったので、再開したインスタンス %s を停止します", s.ownID)
+	case s.ownID != "" && (s.ownKind == "resumed" || s.ownKind == "prepared"):
+		if s.ownKind == "prepared" {
+			s.say("中止されたので、準備の終わったインスタンス %s を停止します", s.ownID)
+		} else {
+			s.say("準備が完了しなかったので、再開したインスタンス %s を停止します", s.ownID)
+		}
 		if s.stopVerified(bg, s.ownID) {
 			s.say("停止を確認しました")
 		} else if s.destroyVerified(bg, s.ownID) {
@@ -540,16 +915,27 @@ func (s *starter) cleanup() {
 		s.say("借りる要求の結果を確認できていません。残っていれば破棄します")
 		sleepCtx(bg, s.cfg.wait(15*time.Second))
 		ok := false
-		if s.destroyAllLabeled(bg) == nil {
-			if l, err := s.listRetry(bg); err == nil && len(l.mine()) == 0 {
+		// 借りる前からあるインスタンス(停止中の予備)は、この要求の結果ではないので破棄しない。
+		fresh := func(i *Instance) bool { return !s.keep[i.ID] }
+		if s.destroyLabeled(bg, fresh) == nil {
+			if l, err := s.listRetry(bg); err == nil {
 				ok = true
+				for _, i := range l.mine() {
+					if fresh(&i) {
+						ok = false
+					}
+				}
 			}
 		}
 		if ok {
 			// 要求が遅れて通ることもあるので、「残っていない」とは言い切らない。記録は残したままにする。
-			s.say("いまのところ KataGo 用のインスタンスはありません。")
+			if len(s.keep) != 0 {
+				s.say("いまのところ、新しく借りたインスタンスはありません。")
+			} else {
+				s.say("いまのところ KataGo 用のインスタンスはありません。")
+			}
 			if left, pending := s.pendingLeft(time.Now()); pending {
-				s.sayPending(left)
+				s.sayPending(left, len(s.keep) != 0)
 			}
 		} else {
 			s.say("【警告】確認できませんでした。必ず確認してください: %s", consoleURL)

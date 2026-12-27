@@ -38,6 +38,7 @@ type service struct {
 	HostKeyAlias bool // SSH のホスト鍵を、接続先ではなくインスタンスの ID で覚える
 	BootPrep     bool // 新しく借りたインスタンスが、起動時に自分で KataGo の準備と試運転を始める
 	PackBoot     bool // 起動時のスクリプトの長さに上限があるので、短くまとめて渡す
+	Spares       bool // 停止中のインスタンスを複数持てる(起動を断られたことがすぐ分かるので、別のインスタンスをすぐ試せる)
 
 	ResumeHint  string // 再開にかかる時間の目安
 	BootHint    string // 新しく借りたときの起動にかかる時間の目安
@@ -102,6 +103,7 @@ var svcRunPod = &service{
 	HostKeyAlias: true,
 	ShowRefusal:  true,
 	BootPrep:     true,
+	Spares:       true,
 
 	ResumeHint:  "10〜20 秒ほど",
 	BootHint:    "20 秒〜1分ほど",
