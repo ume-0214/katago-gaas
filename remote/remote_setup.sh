@@ -9,6 +9,12 @@ DIR=/root/katago
 mkdir -p "$DIR"
 cd "$DIR"
 
+# 同時に 2 つは動かさない(RunPod では、Pod の起動時にもこの準備が動く)。先に動いているほうが終わるのを待つ。
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$DIR/.setup.lock"
+  flock -n 9 || { echo "[setup] waiting for the setup that is already running"; flock 9; }
+fi
+
 # 通信が固まっても待ち続けないよう、ダウンロードには時間制限を付ける。
 fetch() { curl -fsSL --retry 3 --connect-timeout 20 --max-time 600 "$@"; }
 

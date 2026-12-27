@@ -45,6 +45,11 @@ case "$last" in
     { fail connect || fail quick; } && exit 255
     want=${last#*= x}; want=${want%% *}
     echo KV_UP
+    # prep_pending(中身は残りの回数)があれば、起動時の準備がまだ動いていると答える。
+    if [ -e "$d/prep_pending" ]; then
+      n=$(cat "$d/prep_pending")
+      if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$d/prep_pending"; echo KV_PREP; exit 0; fi
+    fi
     [ -e "$d/mark_$port" ] && [ "$(cat "$d/mark_$port")" = "$want" ] && echo KV_VERIFIED
     { fail watchdog || fail quickwatchdog; } || echo KV_WATCHDOG
     fail quickexit && exit 255

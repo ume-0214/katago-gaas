@@ -84,6 +84,92 @@ func TestRunPodStartRentsNew(t *testing.T) {
 	e.noVastOnly()
 }
 
+// 新しく借りた Pod は、起動時に自分で準備と試運転を済ませて印を付ける。
+// 印が付いていれば、つないで準備することも、KataGo を試しに動かすこともしない。
+func TestRunPodStartBootPrepDone(t *testing.T) {
+	e := newRunPodEnv(t)
+	e.rp.onCreate = func(id string, port int) { e.setMark(port, setupStamp()) }
+	wantRC(t, e.app.start(bg), 0)
+	e.wantOutput("準備完了")
+	e.noOutput("つないで準備します")
+	port := strconv.Itoa(e.rp.port(rpFirstNew))
+	if got := e.sshCalls(); got != "quick "+port+"\n" {
+		t.Errorf("ssh の呼び出し = %q", got)
+	}
+	cmd := e.readFile(filepath.Join(e.dir, "quick_cmd"))
+	for _, want := range []string{prepRunning, "KV_PREP", "KV_VERIFIED", "KV_WATCHDOG"} {
+		if !strings.Contains(cmd, want) {
+			t.Errorf("確かめるコマンドに %q がありません: %s", want, cmd)
+		}
+	}
+}
+
+// 起動時の準備がまだ動いている間は、つなぎ直して終わるのを待つ。
+func TestRunPodStartBootPrepPending(t *testing.T) {
+	e := newRunPodEnv(t)
+	e.rp.onCreate = func(id string, port int) { e.setMark(port, setupStamp()) }
+	e.writeFile(filepath.Join(e.dir, "prep_pending"), "2\n")
+	wantRC(t, e.app.start(bg), 0)
+	e.wantOutput("準備完了")
+	port := strconv.Itoa(e.rp.port(rpFirstNew))
+	if got := e.sshCalls(); got != strings.Repeat("quick "+port+"\n", 3) {
+		t.Errorf("ssh の呼び出し = %q", got)
+	}
+}
+
+// 起動時の準備がいつまでも終わらないときは、待つのをやめて、つないで準備する(準備スクリプトが先の準備の終わりを待つ)。
+func TestRunPodStartBootPrepNeverEnds(t *testing.T) {
+	e := newRunPodEnv(t)
+	e.writeFile(filepath.Join(e.dir, "prep_pending"), "1000000\n")
+	e.cfg.WaitScale = 0.001 // 待つ上限(180 秒)を 0.18 秒にする
+	wantRC(t, e.app.start(bg), 0)
+	e.wantOutput("つないで準備します")
+	e.wantOutput("準備完了")
+	port := strconv.Itoa(e.rp.port(rpFirstNew))
+	got := e.sshCalls()
+	if !strings.HasSuffix(got, "setup "+port+"\ngtp "+port+"\nwatchdog "+port+"\nmark "+port+"\n") {
+		t.Errorf("ssh の呼び出し = %q", got)
+	}
+	// 上限に達するまでは、つなぎ直して待っている
+	if n := strings.Count(got, "quick "+port+"\n"); n < 2 {
+		t.Errorf("待っている間の接続 = %d 回", n)
+	}
+}
+
+// 起動時の準備が失敗していたら(印が無い)、これまでどおり、つないで準備と試運転をしてから印を付ける。
+func TestRunPodStartBootPrepFailed(t *testing.T) {
+	e := newRunPodEnv(t)
+	wantRC(t, e.app.start(bg), 0)
+	e.wantOutput("つないで準備します")
+	e.wantOutput("準備完了")
+	port := e.rp.port(rpFirstNew)
+	p := strconv.Itoa(port)
+	if got := e.sshCalls(); got != "quick "+p+"\nsetup "+p+"\ngtp "+p+"\nwatchdog "+p+"\nmark "+p+"\n" {
+		t.Errorf("ssh の呼び出し = %q", got)
+	}
+	if e.mark(port) != setupStamp() {
+		t.Errorf("印 = %q", e.mark(port))
+	}
+}
+
+// 印が付いていても、ウォッチドッグが動いていなければ使わない(自動停止が効かないため)。
+func TestRunPodStartBootPrepNoWatchdog(t *testing.T) {
+	e := newRunPodEnv(t)
+	created := 0
+	e.rp.onCreate = func(id string, port int) { created = port; e.setMark(port, setupStamp()) }
+	e.writeFile(filepath.Join(e.dir, "fail_watchdog"), "")
+	wantRC(t, e.app.start(bg), 1)
+	e.wantOutput("ウォッチドッグが動いていません")
+	if e.rp.podCount() != 0 {
+		t.Errorf("Pod が残っています: %d", e.rp.podCount())
+	}
+	// 印を確かめる接続の後は、ウォッチドッグを確かめ直すだけ(つないで準備したり、KataGo を試しに動かしたりしない)
+	p := strconv.Itoa(created)
+	if got := e.sshCalls(); got != "quick "+p+"\n"+strings.Repeat("watchdog "+p+"\n", 6) {
+		t.Errorf("ssh の呼び出し = %q", got)
+	}
+}
+
 // 設定の読み込みから通しても、RunPod 用の記録のファイルが使われる。
 func TestRunPodStartWithLoadedConfig(t *testing.T) {
 	e := newRunPodEnv(t)
@@ -783,6 +869,67 @@ func TestRunPodRenderOnstart(t *testing.T) {
 	cmd.Stdin = strings.NewReader(s + "\nexec /start.sh\n")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Errorf("bash -n: %v\n%s", err, out)
+	}
+}
+
+// 起動時の準備(Pod の中で動く)が付ける印は、起動する側が確かめる印と、場所も中身も一致する。
+// 準備か試運転が失敗したら印を付けない。どの場合も、動いている間の目印は消す。
+func TestRunPodBootPrepScript(t *testing.T) {
+	s := renderOnstart(newRunPodEnv(t).cfg)
+	if !strings.Contains(s, "<<'KATAGO_GAAS_SETUP_EOF'\n"+strings.TrimRight(remoteSetupScript, "\n")+"\nKATAGO_GAAS_SETUP_EOF\n") {
+		t.Error("準備スクリプトがそのまま入っていません")
+	}
+	for _, want := range []string{"\nPREP=" + prepRunning + "\n", "\nMARK=" + verifiedMark + "\n"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("%q がありません", want)
+		}
+	}
+	_, rest, ok := strings.Cut(s, "<<'KATAGO_GAAS_PREP_EOF'\n")
+	prep, _, ok2 := strings.Cut(rest, "\nKATAGO_GAAS_PREP_EOF\n")
+	if !ok || !ok2 {
+		t.Fatal("起動時の準備の部分が見つかりません")
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash がありません")
+	}
+	const answer = "cat > /dev/null; printf '= KataGo\\n\\n= \\n\\n'\n"
+	for _, c := range []struct {
+		name, setup, gtp string
+		marked           bool
+	}{
+		{"成功", "exit 0\n", answer, true},
+		{"準備が失敗", "exit 1\n", answer, false},
+		{"試運転が異常終了", "exit 0\n", answer + "exit 1\n", false},
+		{"試運転が答えない", "exit 0\n", "cat > /dev/null\n", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			at := func(path string) string { return root + strings.TrimPrefix(path, "/root") }
+			if err := os.MkdirAll(filepath.Join(root, "katago"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for path, body := range map[string]string{
+				"/root/katago-gaas-setup.sh": c.setup,
+				"/root/katago/gtp.sh":        "#!/bin/bash\n" + c.gtp,
+				prepRunning:                  "",
+			} {
+				if err := os.WriteFile(at(path), []byte(body), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, _ := exec.Command(bash, "-c", strings.ReplaceAll(prep, "/root/", root+"/")).CombinedOutput()
+			mark, err := os.ReadFile(at(verifiedMark))
+			if c.marked && strings.TrimSpace(string(mark)) != setupStamp() {
+				t.Errorf("印 = %q (%v)\n%s", mark, err, out)
+			}
+			if !c.marked && !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("印が付いています: %q\n%s", mark, out)
+			}
+			if _, err := os.Stat(at(prepRunning)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("動いている間の目印が残っています: %v", err)
+			}
+		})
 	}
 }
 

@@ -35,7 +35,10 @@ func renderOnstart(cfg *Config) string {
 		s = remoteBootRunPodScript
 	}
 	s = strings.ReplaceAll(s, "@IDLE_LIMIT_MIN@", strconv.Itoa(cfg.IdleLimitMin))
-	return strings.ReplaceAll(s, "@MAX_HOURS@", strconv.Itoa(cfg.MaxHours))
+	s = strings.ReplaceAll(s, "@MAX_HOURS@", strconv.Itoa(cfg.MaxHours))
+	// 起動時に始める準備(RunPod)。準備スクリプトは最後に入れる(中身を置き換えの対象にしない)。
+	s = strings.ReplaceAll(s, "@SETUP_STAMP@", setupStamp())
+	return strings.ReplaceAll(s, "@SETUP_SCRIPT@", strings.TrimRight(remoteSetupScript, "\n"))
 }
 
 // rePlaceholder は置き換え残しの目印("@NAME@" の形)。
@@ -692,15 +695,20 @@ func setupStamp() string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// quickCheck は、再開した(または動いている)インスタンスを1回の接続で確かめる。
+// prepRunning は、インスタンスが起動時に始めた準備(BootPrep)が動いている間だけある目印。
+const prepRunning = "/root/.katago-gaas-prep-running"
+
+// quickCheck は、インスタンスを1回の接続で確かめる。
 //   - up: SSH でつながった
-//   - verified: 以前に同じ内容で準備と動作確認が済んでいる
+//   - verified: 同じ内容で準備と動作確認が済んでいる
 //   - watchdog: ウォッチドッグが動いている
 //
-// つながるまで最大 180 秒待つ。
+// インスタンスが起動時に始めた準備が動いている間は、終わるのを待つ(1回の接続で最大 20 秒。まだなら KV_PREP を返すので、つなぎ直して待つ)。
+// つながるまで、または準備が終わるまで、最大 180 秒待つ。それでも準備が終わらなければ verified は false。
 func (s *starter) quickCheck(id string, cur *addr) (up, verified, watchdog bool) {
-	cmd := fmt.Sprintf("echo KV_UP; if [ \"x$(cat %s 2>/dev/null)\" = x%s ] && [ -x /root/katago/gtp.sh ] && [ -s /root/katago/model.bin.gz ]; then echo KV_VERIFIED; fi; if %s; then echo KV_WATCHDOG; fi; exit 0",
-		verifiedMark, setupStamp(), watchdogCheck)
+	cmd := fmt.Sprintf("echo KV_UP; n=0; while [ -e %s ] && [ $n -lt 100 ]; do sleep 0.2; n=$((n+1)); done; if [ -e %s ]; then echo KV_PREP; exit 0; fi; "+
+		"if [ \"x$(cat %s 2>/dev/null)\" = x%s ] && [ -x /root/katago/gtp.sh ] && [ -s /root/katago/model.bin.gz ]; then echo KV_VERIFIED; fi; if %s; then echo KV_WATCHDOG; fi; exit 0",
+		prepRunning, prepRunning, verifiedMark, setupStamp(), watchdogCheck)
 	deadline := time.Now().Add(s.cfg.wait(180 * time.Second))
 	for time.Now().Before(deadline) {
 		if s.cancelled() {
@@ -714,6 +722,10 @@ func (s *starter) quickCheck(id string, cur *addr) (up, verified, watchdog bool)
 			for _, line := range strings.Split(out.String(), "\n") {
 				got[strings.TrimSpace(line)] = true
 			}
+			if got["KV_UP"] && got["KV_PREP"] {
+				up = true // つながったが、起動時の準備がまだ動いている。すぐつなぎ直して待つ
+				continue
+			}
 			if got["KV_UP"] {
 				return true, got["KV_VERIFIED"], got["KV_WATCHDOG"]
 			}
@@ -721,7 +733,7 @@ func (s *starter) quickCheck(id string, cur *addr) (up, verified, watchdog bool)
 		s.snooze(2 * time.Second)
 		s.followAddr(id, cur)
 	}
-	return false, false, false
+	return up, false, false
 }
 
 // markVerified は準備と動作確認が済んだ印を付ける。失敗しても、次回の準備が速くならないだけ。
@@ -732,6 +744,7 @@ func (s *starter) markVerified() {
 // prepare は接続して KataGo を準備する。limitSec は起動待ちの上限(秒)。
 // fresh は新しく借りた直後かどうか。再開した(または動いている)インスタンスでは、以前に準備と
 // 動作確認が済んでいれば、接続とウォッチドッグだけを確かめてすぐ使う(準備と KataGo の試運転を省く)。
+// 新しく借りた直後でも、インスタンスが起動時に自分で準備と試運転を済ませるサービス(BootPrep)では同じ確かめ方をする。
 // 失敗の種類を failKind に入れる。
 func (s *starter) prepare(id string, limitSec int, fresh bool) bool {
 	s.failKind = "machine"
@@ -746,12 +759,17 @@ func (s *starter) prepare(id string, limitSec int, fresh bool) bool {
 		return false
 	}
 	cur := &addr{host, port}
-	if fresh {
+	// 新しく借りた直後でも、インスタンスが起動時に自分で準備を始めるサービスでは、その準備が終わるのを待って印を確かめる。
+	bootPrep := fresh && s.cfg.svc().BootPrep
+	if fresh && !bootPrep {
 		if !s.waitSSH(id, cur) {
 			s.say("SSH で接続できませんでした")
 			return false
 		}
 	} else {
+		if bootPrep {
+			s.say("KataGo を準備しています")
+		}
 		up, verified, watchdog := s.quickCheck(id, cur)
 		if !up {
 			s.say("SSH で接続できませんでした")
@@ -765,7 +783,11 @@ func (s *starter) prepare(id string, limitSec int, fresh bool) bool {
 			return false
 		}
 	}
-	s.say("KataGo を準備しています")
+	if bootPrep {
+		s.say("起動時の準備が済んでいないので、つないで準備します")
+	} else {
+		s.say("KataGo を準備しています")
+	}
 	if !s.runSetup() {
 		s.say("KataGo の準備に失敗しました")
 		return false

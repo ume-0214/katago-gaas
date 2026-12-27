@@ -66,6 +66,7 @@ type mockRunPod struct {
 	staleGets   int     // 再開の後、この回数の個別取得には前回の接続先を返す
 	staleUptime float64 // そのときに返す稼働時間
 	catalogEdit func(gpus map[string]map[string]any)
+	onCreate    func(id string, port int) // Pod を借りる要求を受け付けたときに呼ぶ(起動時の準備の代わり)
 }
 
 func newMockRunPod(t *testing.T) *mockRunPod {
@@ -349,6 +350,9 @@ func (m *mockRunPod) handle(r *http.Request, body []byte) (status int, reply []b
 			host: rpOtherHost, port: 22000 + m.seq, started: time.Now(), sshWait: 1, noSSH: m.noSSH,
 		}
 		m.pods[p.id] = p
+		if m.onCreate != nil {
+			m.onCreate(p.id, p.port)
+		}
 		return 201, marshalReply(m.t, p.set(rpFixture(m.t, "runpod_create.json"))), false
 	}
 

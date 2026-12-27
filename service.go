@@ -36,6 +36,7 @@ type service struct {
 	AddrChanges  bool // 再開のたびに SSH の接続先(ポート)が変わる
 	ShowRefusal  bool // 借りる要求が断られたとき、応答に入っている理由を表示する
 	HostKeyAlias bool // SSH のホスト鍵を、接続先ではなくインスタンスの ID で覚える
+	BootPrep     bool // 新しく借りたインスタンスが、起動時に自分で KataGo の準備と試運転を始める
 
 	ResumeHint  string // 再開にかかる時間の目安
 	BootHint    string // 新しく借りたときの起動にかかる時間の目安
@@ -97,9 +98,10 @@ var svcRunPod = &service{
 	AddrChanges:  true,
 	HostKeyAlias: true,
 	ShowRefusal:  true,
+	BootPrep:     true,
 
 	ResumeHint:  "10〜20 秒ほど",
-	BootHint:    "1〜3分",
+	BootHint:    "20 秒〜1分ほど",
 	NoOfferHint: "時間をおいて試すか、別の GPU を選んでください(料金が上限を超えているときは MAX_PRICE を上げてください)",
 }
 
