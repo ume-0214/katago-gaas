@@ -46,12 +46,12 @@ func (o *Out) Blank() {
 // App は各コマンドが共有する道具。
 type App struct {
 	cfg *Config
-	api *API
+	api Provider
 	out *Out
 
-	// activeID は、いま使っている(使おうとしている)インスタンス。
+	// activeID は、いま使っている(使おうとしている)インスタンス(無ければ空)。
 	// ウィンドウが閉じられたとき、まずこれに停止を要求する。
-	activeID atomic.Int64
+	activeID atomic.Value
 
 	// keyRejected は、初期設定の途中で「保存されていた API キーが受け付けられなかった」ことの印。
 	keyRejected bool
@@ -81,6 +81,13 @@ func (a *App) phase(p string) {
 }
 
 func (a *App) say(format string, args ...any) { a.out.Say(format, args...) }
+
+func (a *App) setActive(id string) { a.activeID.Store(id) }
+
+func (a *App) active() string {
+	id, _ := a.activeID.Load().(string)
+	return id
+}
 
 // sleepCtx は d だけ待つ。ctx が取り消されたらすぐ戻って false を返す。
 func sleepCtx(ctx context.Context, d time.Duration) bool {
@@ -117,7 +124,7 @@ func (l *listing) mine() []Instance {
 func (l *listing) others() int { return len(l.all) - len(l.mine()) }
 
 // find は ID が一致するインスタンスを返す(label は問わない)。
-func (l *listing) find(id int64) *Instance {
+func (l *listing) find(id string) *Instance {
 	for n := range l.all {
 		if l.all[n].ID == id {
 			return &l.all[n]
@@ -170,7 +177,7 @@ func (a *App) listRetry(ctx context.Context) (*listing, error) {
 
 // destroyVerified はインスタンスを破棄し、一覧から消えたことを確かめる。確認できたら true。
 // (破棄の要求が成功と返っても、一覧で確かめるまで信用しない)
-func (a *App) destroyVerified(ctx context.Context, id int64) bool {
+func (a *App) destroyVerified(ctx context.Context, id string) bool {
 	for n := 0; n < 6; n++ {
 		_ = a.api.Destroy(ctx, 120*time.Second, id)
 		if !sleepCtx(ctx, a.cfg.wait(3*time.Second)) {
@@ -189,7 +196,7 @@ func (a *App) destroyVerified(ctx context.Context, id int64) bool {
 // stopVerified はインスタンスを停止し、停止済み(exited / stopped)になったことを確かめる。
 // 確認できたら true。インスタンスが一覧から消えていた場合も true(課金されるものが無い)。
 // 停止済みになるまで実測で 20〜45 秒かかる。
-func (a *App) stopVerified(ctx context.Context, id int64) bool {
+func (a *App) stopVerified(ctx context.Context, id string) bool {
 	deadline := time.Now().Add(a.cfg.wait(150 * time.Second))
 	var nextRequest time.Time
 	for {
@@ -222,9 +229,9 @@ func (a *App) destroyAllLabeled(ctx context.Context) error {
 		return err
 	}
 	for _, i := range l.mine() {
-		a.say("インスタンス %d (%s) を破棄します", i.ID, i.actual())
+		a.say("インスタンス %s (%s) を破棄します", i.ID, i.actual())
 		if !a.destroyVerified(ctx, i.ID) {
-			a.say("インスタンス %d の破棄をまだ確認できません", i.ID)
+			a.say("インスタンス %s の破棄をまだ確認できません", i.ID)
 		}
 	}
 	return nil
@@ -241,11 +248,11 @@ func (a *App) stopAllLabeled(ctx context.Context) error {
 		if i.stopped() {
 			continue
 		}
-		a.say("インスタンス %d (%s) を停止します", i.ID, i.actual())
+		a.say("インスタンス %s (%s) を停止します", i.ID, i.actual())
 		if !a.stopVerified(ctx, i.ID) {
-			a.say("インスタンス %d の停止を確認できないため、破棄します", i.ID)
+			a.say("インスタンス %s の停止を確認できないため、破棄します", i.ID)
 			if !a.destroyVerified(ctx, i.ID) {
-				a.say("インスタンス %d の破棄をまだ確認できません", i.ID)
+				a.say("インスタンス %s の破棄をまだ確認できません", i.ID)
 			}
 		}
 	}
@@ -299,8 +306,8 @@ func waitLock(ctx context.Context, path string, d, poll time.Duration) (*fileLoc
 
 const badMachineTTL = 14 * 24 * time.Hour
 
-func (a *App) loadBadMachines(now time.Time) (map[int64]bool, error) {
-	bad := map[int64]bool{}
+func (a *App) loadBadMachines(now time.Time) (map[string]bool, error) {
+	bad := map[string]bool{}
 	b, err := os.ReadFile(a.cfg.badMachinesPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return bad, nil
@@ -313,10 +320,11 @@ func (a *App) loadBadMachines(now time.Time) (map[int64]bool, error) {
 		if len(f) == 0 {
 			continue
 		}
-		id, err := strconv.ParseInt(f[0], 10, 64)
+		n, err := strconv.ParseInt(f[0], 10, 64)
 		if err != nil {
 			continue
 		}
+		id := strconv.FormatInt(n, 10)
 		if len(f) >= 2 {
 			ts, err := strconv.ParseFloat(f[1], 64)
 			if err == nil && now.Sub(time.Unix(int64(ts), 0)) >= badMachineTTL {
@@ -328,12 +336,15 @@ func (a *App) loadBadMachines(now time.Time) (map[int64]bool, error) {
 	return bad, nil
 }
 
-func (a *App) appendBadMachine(machine int64, now time.Time) error {
+func (a *App) appendBadMachine(machine string, now time.Time) error {
+	if machine == "" || strings.ContainsAny(machine, " \t\r\n") {
+		return nil // 貸し出し元のマシンという単位が無いサービス
+	}
 	f, err := os.OpenFile(a.cfg.badMachinesPath(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(f, "%d %d\n", machine, now.Unix())
+	_, err = fmt.Fprintf(f, "%s %d\n", machine, now.Unix())
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -349,10 +360,12 @@ func (a *App) appendBadMachine(machine int64, now time.Time) error {
 
 const pendingTTL = 10 * time.Minute
 
-func (c *Config) pendingPath() string { return filepath.Join(c.StateDir, "pending_create.txt") }
+func (c *Config) pendingPath() string {
+	return filepath.Join(c.StateDir, "pending_create"+c.svc().Suffix+".txt")
+}
 
-func (a *App) markPending(offerID int64, now time.Time) error {
-	return os.WriteFile(a.cfg.pendingPath(), []byte(fmt.Sprintf("%d %d\n", now.Unix(), offerID)), 0o600)
+func (a *App) markPending(offerID string, now time.Time) error {
+	return os.WriteFile(a.cfg.pendingPath(), []byte(fmt.Sprintf("%d %s\n", now.Unix(), offerID)), 0o600)
 }
 
 // clearPending は記録を解消する。消せないときは、期限切れの内容で上書きする。
@@ -402,7 +415,7 @@ func (a *App) sayPending(left time.Duration) {
 	min := int(left/time.Minute) + 1
 	a.say("【注意】直前の「GPU を借りる要求」の結果を確認できていません(通信の失敗など)。")
 	a.say("いまは KataGo 用のインスタンスは見当たりませんが、遅れて現れる可能性があります。")
-	a.say("%d 分ほど待ってから「停止」を実行して確認してください: %s", min, consoleURL)
+	a.say("%d 分ほど待ってから「停止」を実行して確認してください: %s", min, a.cfg.consoleURL())
 }
 
 // formatMoney は金額を小数2桁で表す。

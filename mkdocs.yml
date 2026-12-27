@@ -1,5 +1,5 @@
 site_name: katago-gaas
-site_description: 時間貸しの GPU(vast.ai)で KataGo を動かし、Windows の LizzieYzy から棋譜を解析するためのツール
+site_description: 時間貸しの GPU(vast.ai・RunPod)で KataGo を動かし、Windows の LizzieYzy から棋譜を解析するためのツール
 site_url: https://ume-0214.github.io/katago-gaas/
 repo_url: https://github.com/ume-0214/katago-gaas
 repo_name: ume-0214/katago-gaas

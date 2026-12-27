@@ -27,9 +27,13 @@ func newAPI(cfg *Config) *API {
 	return &API{Base: cfg.APIBase, Key: cfg.APIKey, HC: &http.Client{}, cfg: cfg}
 }
 
+func (a *API) SetKey(key string) { a.Key = key }
+
 // Instance は一覧・個別取得の応答のうち、このプログラムが使う項目。
+// ID はサービスによって数値のことも文字列のこともあるので、文字列で持つ。
+// json の名前は vast.ai の応答のもの。ほかのサービスでは、応答から読み替えて入れる。
 type Instance struct {
-	ID             int64           `json:"id"`
+	ID             string          `json:"-"`
 	Label          string          `json:"label"`
 	ActualStatus   string          `json:"actual_status"`
 	IntendedStatus string          `json:"intended_status"`
@@ -41,6 +45,19 @@ type Instance struct {
 	DphTotal       float64         `json:"dph_total"` // 動作中の1時間あたりの料金(ドル)
 	GPUName        string          `json:"gpu_name"`
 	Geolocation    string          `json:"geolocation"`
+	SSHPort        int             `json:"-"` // SSH の外側のポート番号が分かっているとき(Ports より優先)
+}
+
+// vastInstance は vast.ai の応答1台分(ID が数値で届く)。
+type vastInstance struct {
+	Instance
+	NumID int64 `json:"id"`
+}
+
+func (v *vastInstance) instance() Instance {
+	i := v.Instance
+	i.ID = strconv.FormatInt(v.NumID, 10)
+	return i
 }
 
 func (i *Instance) actual() string {
@@ -66,6 +83,9 @@ func (i *Instance) monthlyDisk() float64 { return i.StorageCost * i.DiskSpace }
 
 // sshPort は SSH(コンテナの 22 番)に割り当てられた外側のポート番号。無ければ 0。
 func (i *Instance) sshPort() int {
+	if i.SSHPort > 0 && i.SSHPort <= 65535 {
+		return i.SSHPort
+	}
 	if len(i.Ports) == 0 {
 		return 0
 	}
@@ -88,50 +108,64 @@ func (i *Instance) sshPort() int {
 }
 
 // Offer は検索結果のうち、このプログラムが使う項目。
+// MachineID は貸し出し元のマシン(使えなかったマシンを避けるのに使う)。無いサービスでは空。
 type Offer struct {
-	ID          int64   `json:"id"`
-	MachineID   int64   `json:"machine_id"`
+	ID          string  `json:"-"`
+	MachineID   string  `json:"-"`
 	GPUName     string  `json:"gpu_name"`
 	DphTotal    float64 `json:"dph_total"`
 	Geolocation string  `json:"geolocation"`
 	StorageCost float64 `json:"storage_cost"`
 }
 
-func (a *API) call(ctx context.Context, timeout time.Duration, method, path string, q url.Values, body any) (int, []byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, a.cfg.op(timeout))
+// vastOffer は vast.ai の検索結果1件分(ID が数値で届く)。
+type vastOffer struct {
+	Offer
+	NumID      int64 `json:"id"`
+	NumMachine int64 `json:"machine_id"`
+}
+
+// httpCall は API を1回呼ぶ。API キーを付け、全体に制限時間を付ける。hdr は応答のヘッダー。
+func httpCall(ctx context.Context, hc *http.Client, timeout time.Duration, key, method, u string, body any) (st int, data []byte, hdr http.Header, err error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, nil, err
 		}
 		rd = bytes.NewReader(b)
 	}
-	u := a.Base + path
-	if q != nil {
-		u += "?" + q.Encode()
-	}
 	req, err := http.NewRequestWithContext(ctx, method, u, rd)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+a.Key)
+	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("User-Agent", "katago-gaas/"+version)
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := a.HC.Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	data, err = io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
-		return resp.StatusCode, nil, err
+		return resp.StatusCode, nil, resp.Header, err
 	}
-	return resp.StatusCode, data, nil
+	return resp.StatusCode, data, resp.Header, nil
+}
+
+func (a *API) call(ctx context.Context, timeout time.Duration, method, path string, q url.Values, body any) (int, []byte, error) {
+	u := a.Base + path
+	if q != nil {
+		u += "?" + q.Encode()
+	}
+	st, data, _, err := httpCall(ctx, a.HC, a.cfg.op(timeout), a.Key, method, u, body)
+	return st, data, err
 }
 
 // ListInstances は自分のインスタンスをすべて返す(ページをまたいで集める)。
@@ -152,7 +186,7 @@ func (a *API) ListInstances(ctx context.Context, timeout time.Duration) ([]Insta
 		}
 		var r struct {
 			Success   *bool           `json:"success"`
-			Instances *[]Instance     `json:"instances"`
+			Instances *[]vastInstance `json:"instances"`
 			NextToken json.RawMessage `json:"next_token"`
 		}
 		if err := json.Unmarshal(data, &r); err != nil {
@@ -161,7 +195,9 @@ func (a *API) ListInstances(ctx context.Context, timeout time.Duration) ([]Insta
 		if r.Instances == nil || (r.Success != nil && !*r.Success) {
 			return nil, errors.New("一覧の応答が想定と違います")
 		}
-		all = append(all, *r.Instances...)
+		for n := range *r.Instances {
+			all = append(all, (*r.Instances)[n].instance())
+		}
 		tok := strings.TrimSpace(string(r.NextToken))
 		if tok == "" || tok == "null" || tok == `""` {
 			return all, nil
@@ -176,8 +212,11 @@ func (a *API) ListInstances(ctx context.Context, timeout time.Duration) ([]Insta
 }
 
 // ShowInstance は1台の状態を返す。存在しなければ (nil, nil)。
-func (a *API) ShowInstance(ctx context.Context, timeout time.Duration, id int64) (*Instance, error) {
-	st, data, err := a.call(ctx, timeout, http.MethodGet, fmt.Sprintf("/v0/instances/%d/", id), url.Values{"owner": {"me"}}, nil)
+func (a *API) ShowInstance(ctx context.Context, timeout time.Duration, id string) (*Instance, error) {
+	if !reVastID.MatchString(id) {
+		return nil, fmt.Errorf("インスタンスの ID が正しくありません: %s", id)
+	}
+	st, data, err := a.call(ctx, timeout, http.MethodGet, "/v0/instances/"+id+"/", url.Values{"owner": {"me"}}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -185,13 +224,20 @@ func (a *API) ShowInstance(ctx context.Context, timeout time.Duration, id int64)
 		return nil, fmt.Errorf("状態の取得に失敗しました (HTTP %d)", st)
 	}
 	var r struct {
-		Instances *Instance `json:"instances"`
+		Instances *vastInstance `json:"instances"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return nil, fmt.Errorf("状態の応答を読めません: %w", err)
 	}
-	return r.Instances, nil
+	if r.Instances == nil {
+		return nil, nil
+	}
+	i := r.Instances.instance()
+	return &i, nil
 }
+
+// reVastID は vast.ai の ID の形(数値)。API のパスに入れる前に確かめる。
+var reVastID = regexp.MustCompile(`^[0-9]{1,19}$`)
 
 func successReply(st int, data []byte) error {
 	var r struct {
@@ -206,8 +252,11 @@ func successReply(st int, data []byte) error {
 }
 
 // SetState は停止("stopped")または起動("running")を要求する。要求が受け付けられたら nil。
-func (a *API) SetState(ctx context.Context, timeout time.Duration, id int64, state string) error {
-	st, data, err := a.call(ctx, timeout, http.MethodPut, fmt.Sprintf("/v0/instances/%d/", id), nil, map[string]string{"state": state})
+func (a *API) SetState(ctx context.Context, timeout time.Duration, id, state string) error {
+	if !reVastID.MatchString(id) {
+		return fmt.Errorf("インスタンスの ID が正しくありません: %s", id)
+	}
+	st, data, err := a.call(ctx, timeout, http.MethodPut, "/v0/instances/"+id+"/", nil, map[string]string{"state": state})
 	if err != nil {
 		return err
 	}
@@ -215,8 +264,11 @@ func (a *API) SetState(ctx context.Context, timeout time.Duration, id int64, sta
 }
 
 // Destroy は破棄を要求する。
-func (a *API) Destroy(ctx context.Context, timeout time.Duration, id int64) error {
-	st, data, err := a.call(ctx, timeout, http.MethodDelete, fmt.Sprintf("/v0/instances/%d/", id), nil, map[string]string{})
+func (a *API) Destroy(ctx context.Context, timeout time.Duration, id string) error {
+	if !reVastID.MatchString(id) {
+		return fmt.Errorf("インスタンスの ID が正しくありません: %s", id)
+	}
+	st, data, err := a.call(ctx, timeout, http.MethodDelete, "/v0/instances/"+id+"/", nil, map[string]string{})
 	if err != nil {
 		return err
 	}
@@ -256,7 +308,7 @@ func (a *API) SearchOffers(ctx context.Context, timeout time.Duration) ([]Offer,
 		return nil, fmt.Errorf("検索に失敗しました (HTTP %d)", st)
 	}
 	var r struct {
-		Offers *[]Offer `json:"offers"`
+		Offers *[]vastOffer `json:"offers"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return nil, fmt.Errorf("検索の応答を読めません: %w", err)
@@ -264,7 +316,14 @@ func (a *API) SearchOffers(ctx context.Context, timeout time.Duration) ([]Offer,
 	if r.Offers == nil {
 		return nil, errors.New("検索の応答が想定と違います")
 	}
-	return *r.Offers, nil
+	offers := make([]Offer, 0, len(*r.Offers))
+	for _, v := range *r.Offers {
+		o := v.Offer
+		o.ID = strconv.FormatInt(v.NumID, 10)
+		o.MachineID = strconv.FormatInt(v.NumMachine, 10)
+		offers = append(offers, o)
+	}
+	return offers, nil
 }
 
 // 借りる要求の結果の3通り。
@@ -277,9 +336,9 @@ const (
 // classifyCreate は借りる要求の応答を3通りに分ける。
 // はっきり断られたと言えるのは、応答が JSON として読めて、HTTP 4xx か success が false のときだけ。
 // 通信の失敗・5xx・読めない応答は「分からない」(借りられているかもしれない)とする。
-func classifyCreate(st int, data []byte, err error) (verdict string, id int64) {
+func classifyCreate(st int, data []byte, err error) (verdict string, id string) {
 	if err != nil {
-		return createUnknown, 0
+		return createUnknown, ""
 	}
 	var r struct {
 		Success     *bool           `json:"success"`
@@ -288,22 +347,25 @@ func classifyCreate(st int, data []byte, err error) (verdict string, id int64) {
 	parsed := json.Unmarshal(data, &r) == nil && strings.HasPrefix(strings.TrimSpace(string(data)), "{")
 	if parsed && st >= 200 && st < 300 && r.Success != nil && *r.Success {
 		if n, err := strconv.ParseInt(strings.Trim(string(r.NewContract), `"`), 10, 64); err == nil && n > 0 {
-			return createOK, n
+			return createOK, strconv.FormatInt(n, 10)
 		}
-		return createUnknown, 0
+		return createUnknown, ""
 	}
 	if parsed && st >= 400 && st < 500 {
-		return createRefused, 0
+		return createRefused, ""
 	}
 	if parsed && st >= 200 && st < 300 && r.Success != nil && !*r.Success {
-		return createRefused, 0
+		return createRefused, ""
 	}
-	return createUnknown, 0
+	return createUnknown, ""
 }
 
 // Create は候補 offerID を借りる要求を出す。raw は応答(記録用)。
-func (a *API) Create(ctx context.Context, timeout time.Duration, offerID int64, onstart string) (verdict string, id int64, raw string) {
+func (a *API) Create(ctx context.Context, timeout time.Duration, offerID, onstart string) (verdict, id, raw string) {
 	c := a.cfg
+	if !reVastID.MatchString(offerID) {
+		return createRefused, "", "候補の ID が正しくありません: " + offerID
+	}
 	body := map[string]any{
 		"client_id":        "me",
 		"image":            c.Image,
@@ -324,7 +386,7 @@ func (a *API) Create(ctx context.Context, timeout time.Duration, offerID int64, 
 		"user":             nil,
 		"runtype":          "ssh_direc ssh_proxy",
 	}
-	st, data, err := a.call(ctx, timeout, http.MethodPut, fmt.Sprintf("/v0/asks/%d/", offerID), nil, body)
+	st, data, err := a.call(ctx, timeout, http.MethodPut, "/v0/asks/"+offerID+"/", nil, body)
 	verdict, id = classifyCreate(st, data, err)
 	raw = summarizeReply(st, data)
 	if err != nil {
@@ -350,9 +412,6 @@ func (a *API) Credit(ctx context.Context, timeout time.Duration) (float64, error
 	}
 	return *r.Credit, nil
 }
-
-// errBadKey は「API キーが受け付けられなかった」ことを表す。
-var errBadKey = errors.New("API キーが受け付けられませんでした")
 
 // CheckKey は、いまの API キーで残高を取得できるか確かめる(初期設定で使う)。
 // キーが受け付けられなければ errBadKey、通信の失敗などはそれ以外のエラー。

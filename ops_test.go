@@ -40,7 +40,7 @@ func TestStopVerified(t *testing.T) {
 			e := newEnv(t)
 			e.m.add(1, "katago", "running")
 			c.setup(e)
-			if got := e.app.stopVerified(bg, 1); got != c.want {
+			if got := e.app.stopVerified(bg, "1"); got != c.want {
 				t.Errorf("stopVerified = %v, want %v", got, c.want)
 			}
 			if s := e.m.state(1); s != c.state {
@@ -56,7 +56,7 @@ func TestStopVerifiedExitedButIntendedRunning(t *testing.T) {
 	i := e.m.add(1, "katago", "running")
 	i.actual = "exited"
 	e.m.stopNever = true
-	if e.app.stopVerified(bg, 1) {
+	if e.app.stopVerified(bg, "1") {
 		t.Error("停止済みと判定しました")
 	}
 }
@@ -66,7 +66,7 @@ func TestStopVerifiedContextCancelled(t *testing.T) {
 	e.m.add(1, "katago", "running")
 	ctx, cancel := context.WithCancel(bg)
 	cancel()
-	if e.app.stopVerified(ctx, 1) {
+	if e.app.stopVerified(ctx, "1") {
 		t.Error("取り消し済みなのに true")
 	}
 }
@@ -90,7 +90,7 @@ func TestDestroyVerified(t *testing.T) {
 			e := newEnv(t)
 			e.m.add(1, "katago", "running")
 			c.setup(e)
-			if got := e.app.destroyVerified(bg, 1); got != c.want {
+			if got := e.app.destroyVerified(bg, "1"); got != c.want {
 				t.Errorf("destroyVerified = %v, want %v", got, c.want)
 			}
 			if c.want {
@@ -199,19 +199,20 @@ func TestBadMachines(t *testing.T) {
 	}{{"1", 0}, {"2", 13 * day}, {"3", 14 * day}, {"4", 30 * day}, {"5", 14*day - 1}} {
 		body += l.id + " " + formatUnix(now.Unix()-l.age) + "\n"
 	}
-	body += "6\n\nabc 1\n7 notatime\r\n"
+	// 数値でない行は読み飛ばす。先頭に 0 が付いていても同じ ID として扱う。
+	body += "6\n\nabc 1\nabc\n7 notatime\r\n008\n"
 	e.writeFile(e.cfg.badMachinesPath(), body)
 	got, err := e.app.loadBadMachines(now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[int64]bool{1: true, 2: true, 5: true, 6: true, 7: true}
+	want := map[string]bool{"1": true, "2": true, "5": true, "6": true, "7": true, "8": true}
 	if len(got) != len(want) {
 		t.Errorf("結果 = %v", got)
 	}
 	for id := range want {
 		if !got[id] {
-			t.Errorf("%d がありません: %v", id, got)
+			t.Errorf("%s がありません: %v", id, got)
 		}
 	}
 
@@ -219,13 +220,13 @@ func TestBadMachines(t *testing.T) {
 	if got, err := e.app.loadBadMachines(now); err != nil || len(got) != 0 {
 		t.Errorf("ファイルが無いときは空で成功のはず: %v, %v", got, err)
 	}
-	for _, id := range []int64{10, 11} {
+	for _, id := range []string{"10", "11"} {
 		if err := e.app.appendBadMachine(id, now); err != nil {
 			t.Fatal(err)
 		}
 	}
 	got, _ = e.app.loadBadMachines(now.Add(time.Hour))
-	if !got[10] || !got[11] || len(got) != 2 {
+	if !got["10"] || !got["11"] || len(got) != 2 {
 		t.Errorf("追記の結果 = %v", got)
 	}
 	if got, _ := e.app.loadBadMachines(now.Add(badMachineTTL)); len(got) != 0 {
@@ -240,7 +241,7 @@ func TestBadMachines(t *testing.T) {
 	if _, err := e.app.loadBadMachines(now); err == nil {
 		t.Error("読めない記録を空として扱っています")
 	}
-	if err := e.app.appendBadMachine(12, now); err == nil {
+	if err := e.app.appendBadMachine("12", now); err == nil {
 		t.Error("書けないのに成功と返しています")
 	}
 }
@@ -249,7 +250,7 @@ func TestBadMachines(t *testing.T) {
 func TestPeekKeepsPendingRecord(t *testing.T) {
 	e := newEnv(t)
 	e.m.add(1, "katago", "stopped")
-	if err := e.app.markPending(1, time.Now()); err != nil {
+	if err := e.app.markPending("1", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.app.peek(context.Background(), 10*time.Second); err != nil {
@@ -271,7 +272,7 @@ func TestPeekKeepsPendingRecord(t *testing.T) {
 func TestStatusKeepsPendingRecord(t *testing.T) {
 	e := newEnv(t)
 	e.m.add(1, "katago", "stopped")
-	if err := e.app.markPending(1, time.Now()); err != nil {
+	if err := e.app.markPending("1", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	wantRC(t, e.app.status(context.Background()), 0)

@@ -704,7 +704,7 @@ func TestSetupNeeds(t *testing.T) {
 func TestSetupFreshUserThenSession(t *testing.T) {
 	e := newEnv(t)
 	e.removeKey()
-	e.cfg.APIKey, e.app.api.Key = "", ""
+	e.cfg.APIKey, e.api.Key = "", ""
 	e.cfg.LizzieCmd = nil
 	e.cfg.LizzieDir = filepath.Join(e.cfg.Home, "LizzieYzy", "2023-06-15-windows64") // まだ無い
 	found := filepath.Join(e.cfg.Home, "Downloads", "lizzie")
@@ -717,7 +717,7 @@ func TestSetupFreshUserThenSession(t *testing.T) {
 	if !strings.Contains(u.confirmMsgs[0], found) || !strings.Contains(u.confirmMsgs[1], engineName) {
 		t.Errorf("確認の内容 = %q", u.confirmMsgs)
 	}
-	if e.cfg.APIKey != secretKey || e.app.api.Key != secretKey || e.readFile(apiKeyStorePath(e.cfg.StateDir)) != secretKey {
+	if e.cfg.APIKey != secretKey || e.api.Key != secretKey || e.readFile(apiKeyStorePath(svcVast, e.cfg.StateDir)) != secretKey {
 		t.Error("API キーが保存されていません")
 	}
 	if got := e.registeredKeys(); len(got) != 1 {
@@ -756,7 +756,7 @@ func TestSetupFreshUserThenSession(t *testing.T) {
 
 func TestSetupKeyRetries(t *testing.T) {
 	e := setupReady(t)
-	e.cfg.APIKey, e.app.api.Key = "", ""
+	e.cfg.APIKey, e.api.Key = "", ""
 	e.m.validKeys = map[string]bool{secretKey: true}
 	u := &fakeUI{keys: []string{"has space", "rejected-key-zzz", secretKey}, confirms: []bool{true}}
 	e.runSetupUI(u, true)
@@ -764,7 +764,7 @@ func TestSetupKeyRetries(t *testing.T) {
 	if !strings.Contains(u.keyMsgs[1], "形が正しくありません") || !strings.Contains(u.keyMsgs[2], "受け付けられませんでした") {
 		t.Errorf("案内 = %q", u.keyMsgs)
 	}
-	if e.readFile(apiKeyStorePath(e.cfg.StateDir)) != secretKey {
+	if e.readFile(apiKeyStorePath(svcVast, e.cfg.StateDir)) != secretKey {
 		t.Error("正しいキーが保存されていません")
 	}
 	// 形の正しくないキーは送らない
@@ -778,7 +778,7 @@ func TestSetupKeyRetries(t *testing.T) {
 // noChanges は、キーの確認より先に進んでいないことを確かめる。
 func (e *env) noChanges() {
 	e.t.Helper()
-	if e.readFile(apiKeyStorePath(e.cfg.StateDir)) != "" || e.m.sshPostCount() != 0 || e.keygenCalls() != "" {
+	if e.readFile(apiKeyStorePath(svcVast, e.cfg.StateDir)) != "" || e.m.sshPostCount() != 0 || e.keygenCalls() != "" {
 		e.t.Error("キーが確かめられていないのに、先へ進んでいます")
 	}
 }
@@ -786,7 +786,7 @@ func (e *env) noChanges() {
 func TestSetupKeyCancelled(t *testing.T) {
 	e := setupReady(t)
 	e.removeKey()
-	e.cfg.APIKey, e.app.api.Key = "", ""
+	e.cfg.APIKey, e.api.Key = "", ""
 	u := &fakeUI{}
 	e.runSetupUI(u, false)
 	wantAsked(t, u, "key")
@@ -803,10 +803,10 @@ func TestSetupConnectionFailure(t *testing.T) {
 				e := setupReady(t)
 				e.removeKey()
 				if entered {
-					e.cfg.APIKey, e.app.api.Key = "", ""
+					e.cfg.APIKey, e.api.Key = "", ""
 				}
 				if kind == "transport" {
-					e.app.api.Base = "http://127.0.0.1:1/api"
+					e.api.Base = "http://127.0.0.1:1/api"
 				} else {
 					e.m.userStatus = 500
 				}
@@ -814,7 +814,7 @@ func TestSetupConnectionFailure(t *testing.T) {
 				e.runSetupUI(u, false)
 				if entered {
 					wantAsked(t, u, "key", "info")
-					if e.cfg.APIKey != "" || e.app.api.Key != "" {
+					if e.cfg.APIKey != "" || e.api.Key != "" {
 						t.Error("確かめられていないキーが残っています")
 					}
 				} else {
@@ -846,7 +846,7 @@ func TestSetupStoredKeyRejected(t *testing.T) {
 	if !strings.Contains(u.keyMsgs[0], "保存されている API キー") {
 		t.Errorf("案内 = %q", u.keyMsgs[0])
 	}
-	if e.cfg.APIKey != secretKey || e.readFile(apiKeyStorePath(e.cfg.StateDir)) != secretKey {
+	if e.cfg.APIKey != secretKey || e.readFile(apiKeyStorePath(svcVast, e.cfg.StateDir)) != secretKey {
 		t.Error("新しいキーが保存されていません")
 	}
 
@@ -856,32 +856,32 @@ func TestSetupStoredKeyRejected(t *testing.T) {
 	u = &fakeUI{}
 	e.runSetupUI(u, false)
 	wantAsked(t, u, "key")
-	if e.cfg.APIKey != "" || e.app.api.Key != "" {
+	if e.cfg.APIKey != "" || e.api.Key != "" {
 		t.Error("受け付けられないキーが残っています")
 	}
 }
 
 func TestSetupZeroCredit(t *testing.T) {
 	e := setupReady(t)
-	e.cfg.APIKey, e.app.api.Key = "", ""
+	e.cfg.APIKey, e.api.Key = "", ""
 	e.m.userBody = []byte(`{"credit": 0}`)
 	u := &fakeUI{keys: []string{secretKey}, confirms: []bool{true}}
 	e.runSetupUI(u, true)
 	wantAsked(t, u, "key", "info", "confirm")
-	if len(u.infoMsgs) != 1 || !strings.Contains(u.infoMsgs[0], billingPageURL) {
+	if len(u.infoMsgs) != 1 || !strings.Contains(u.infoMsgs[0], svcVast.BillingURL) {
 		t.Errorf("知らせ = %q", u.infoMsgs)
 	}
 }
 
 func TestSetupKeyCannotBeSaved(t *testing.T) {
 	e := setupReady(t)
-	e.cfg.APIKey, e.app.api.Key = "", ""
-	if err := os.MkdirAll(filepath.Join(apiKeyStorePath(e.cfg.StateDir), "x"), 0o700); err != nil {
+	e.cfg.APIKey, e.api.Key = "", ""
+	if err := os.MkdirAll(filepath.Join(apiKeyStorePath(svcVast, e.cfg.StateDir), "x"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	u := &fakeUI{keys: []string{secretKey}}
 	e.runSetupUI(u, false)
-	if e.cfg.APIKey != "" || e.app.api.Key != "" {
+	if e.cfg.APIKey != "" || e.api.Key != "" {
 		t.Error("保存できないキーが残っています")
 	}
 

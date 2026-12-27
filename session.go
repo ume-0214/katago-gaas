@@ -84,6 +84,7 @@ func (a *App) session(ctx context.Context) int {
 		a.say("%v", err)
 		return 1
 	}
+	a.renameLegacyEngine()
 
 	rc := a.sessionBody(ctx)
 	if rc == rcDeclined {
@@ -102,6 +103,21 @@ func (a *App) session(ctx context.Context) int {
 		}
 	}
 	return rc
+}
+
+// renameLegacyEngine は、LizzieYzy に以前の名前(対応するサービスが vast.ai だけだったころの名前)で
+// 登録されているエンジンの名前を、いまの名前に直す。名前のほか(コマンドや既定の指定)は変えない。
+// 直せなくても解析には差し支えないので、失敗は知らせるだけにする。
+func (a *App) renameLegacyEngine() {
+	renamed, err := renameLegacyLizzieEngine(a.cfg.LizzieDir)
+	if err != nil {
+		a.say("LizzieYzy のエンジンの名前を直せませんでした(解析には影響しません): %v", err)
+		return
+	}
+	if !renamed {
+		return
+	}
+	a.say("LizzieYzy のエンジンの名前を「%s」に変えました(これまでの名前: %s)", engineName, legacyEngineName)
 }
 
 func (a *App) sessionBody(ctx context.Context) int {

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -56,7 +57,7 @@ func (e *env) wantNoMutations() {
 	}
 }
 
-func (e *env) badMachines() map[int64]bool {
+func (e *env) badMachines() map[string]bool {
 	e.t.Helper()
 	bad, err := e.app.loadBadMachines(time.Now())
 	if err != nil {
@@ -121,8 +122,8 @@ func TestStartResume(t *testing.T) {
 	e.wantOutput("準備完了(再開)")
 	e.wantState(1, "running/running")
 	e.wantCreates()
-	if got := e.app.activeID.Load(); got != 1 {
-		t.Errorf("activeID = %d", got)
+	if got := e.app.active(); got != "1" {
+		t.Errorf("activeID = %q", got)
 	}
 	conf := e.readFile(e.cfg.SSHConf)
 	for _, s := range []string{"Host katago-gaas\n", "HostName 203.0.113.38\n", "Port 19001\n", "IdentityFile " + e.cfg.KeyFile, "UserKnownHostsFile " + e.cfg.KnownHosts, "BatchMode yes"} {
@@ -535,7 +536,7 @@ func TestStartPrepareFailureTriesNext(t *testing.T) {
 			e.wantState(firstNewID, "gone")
 			e.wantState(firstNewID+1, "running/running")
 			bad := e.badMachines()
-			if len(bad) != 1 || !bad[rankedMachineIDs[0]] {
+			if len(bad) != 1 || !bad[idText(rankedMachineIDs[0])] {
 				t.Errorf("避けるマシン = %v", bad)
 			}
 		})
@@ -552,7 +553,7 @@ func TestStartAllCandidatesFail(t *testing.T) {
 	e.assertAllDestroyed()
 	bad := e.badMachines()
 	for _, m := range rankedMachineIDs {
-		if !bad[m] {
+		if !bad[idText(m)] {
 			t.Errorf("マシン %d が記録されていません: %v", m, bad)
 		}
 	}
@@ -618,7 +619,7 @@ func TestStartSearchProblems(t *testing.T) {
 
 func TestStartSkipsBadMachines(t *testing.T) {
 	e := newEnv(t)
-	e.app.appendBadMachine(rankedMachineIDs[0], time.Now())
+	e.app.appendBadMachine(idText(rankedMachineIDs[0]), time.Now())
 	wantRC(t, e.app.start(bg), 0)
 	e.wantCreates(rankedOfferIDs[1])
 }
@@ -628,18 +629,28 @@ func TestStartSkipsBadMachines(t *testing.T) {
 func recordedOffers(t *testing.T) []Offer {
 	t.Helper()
 	var r struct {
-		Offers []Offer `json:"offers"`
+		Offers []vastOffer `json:"offers"`
 	}
 	if err := json.Unmarshal(readTestdata(t, "bundles_search.json"), &r); err != nil {
 		t.Fatal(err)
 	}
-	return r.Offers
+	var out []Offer
+	for _, v := range r.Offers {
+		o := v.Offer
+		o.ID, o.MachineID = idText(v.NumID), idText(v.NumMachine)
+		out = append(out, o)
+	}
+	return out
 }
+
+// idText は数値の ID を、プログラムの中での形(文字列)にする。
+func idText(n int64) string { return strconv.FormatInt(n, 10) }
 
 func offerIDs(o []Offer) []int64 {
 	var out []int64
 	for _, x := range o {
-		out = append(out, x.ID)
+		n, _ := strconv.ParseInt(x.ID, 10, 64)
+		out = append(out, n)
 	}
 	return out
 }
@@ -650,7 +661,7 @@ func TestRankOffers(t *testing.T) {
 	if got := offerIDs(rankOffers(offers, nil, cfg, 3)); !sameIDs(got, rankedOfferIDs) {
 		t.Errorf("順位 = %v", got)
 	}
-	bad := map[int64]bool{rankedMachineIDs[0]: true}
+	bad := map[string]bool{idText(rankedMachineIDs[0]): true}
 	if got := offerIDs(rankOffers(offers, bad, cfg, 10)); !sameIDs(got, []int64{47375950, 67637928, 63723884}) {
 		t.Errorf("避けるマシンを除いた順位 = %v", got)
 	}

@@ -120,7 +120,7 @@ func TestLoadAPIKey(t *testing.T) {
 		for i := 0; i+1 < len(extra); i += 2 {
 			m[extra[i]] = extra[i+1]
 		}
-		return loadAPIKey(state, envMap(m))
+		return loadAPIKey(svcVast, state, envMap(m))
 	}
 	if _, err := get(); !errors.Is(err, errNoAPIKey) {
 		t.Errorf("ファイルが無いときは errNoAPIKey のはず: %v", err)
@@ -340,13 +340,13 @@ func TestLoadAPIKeyPrecedence(t *testing.T) {
 	legacy := filepath.Join(home, ".config", "vastai", "vast_api_key")
 	writeTestFile(t, other, "filekey\n")
 	writeTestFile(t, legacy, "legacykey\n")
-	if err := saveAPIKey(state, "storedkey"); err != nil {
+	if err := saveAPIKey(svcVast, state, "storedkey"); err != nil {
 		t.Fatal(err)
 	}
 	vars := map[string]string{"KATAGO_GAAS_HOME": home, "VAST_API_KEY": "envkey", "VAST_API_KEY_FILE": other}
 	want := func(key string) {
 		t.Helper()
-		if got, err := loadAPIKey(state, envMap(vars)); err != nil || got != key {
+		if got, err := loadAPIKey(svcVast, state, envMap(vars)); err != nil || got != key {
 			t.Errorf("%q, %v, want %q", got, err, key)
 		}
 	}
@@ -355,20 +355,20 @@ func TestLoadAPIKeyPrecedence(t *testing.T) {
 	want("filekey")
 	delete(vars, "VAST_API_KEY_FILE")
 	want("storedkey")
-	if err := os.Remove(apiKeyStorePath(state)); err != nil {
+	if err := os.Remove(apiKeyStorePath(svcVast, state)); err != nil {
 		t.Fatal(err)
 	}
 	want("legacykey")
 	if err := os.Remove(legacy); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := loadAPIKey(state, envMap(vars)); !errors.Is(err, errNoAPIKey) || got != "" {
+	if got, err := loadAPIKey(svcVast, state, envMap(vars)); !errors.Is(err, errNoAPIKey) || got != "" {
 		t.Errorf("どこにも無いとき: %q, %v", got, err)
 	}
 	// 指定されたファイルが読めないときは、ほかの場所に切り替えない。
 	writeTestFile(t, legacy, "legacykey\n")
 	vars["VAST_API_KEY_FILE"] = filepath.Join(home, "missing")
-	if got, err := loadAPIKey(state, envMap(vars)); err == nil || errors.Is(err, errNoAPIKey) {
+	if got, err := loadAPIKey(svcVast, state, envMap(vars)); err == nil || errors.Is(err, errNoAPIKey) {
 		t.Errorf("指定のファイルが無いとき: %q, %v", got, err)
 	}
 }
@@ -378,8 +378,8 @@ func TestLoadAPIKeyInvalidStore(t *testing.T) {
 	for _, body := range []string{"", "a b", "key\x00", "\x01\x02\x03", strings.Repeat("a", 513)} {
 		home, state := t.TempDir(), t.TempDir()
 		writeTestFile(t, filepath.Join(home, ".config", "vastai", "vast_api_key"), "legacykey\n")
-		writeTestFile(t, apiKeyStorePath(state), body)
-		got, err := loadAPIKey(state, envMap(map[string]string{"KATAGO_GAAS_HOME": home}))
+		writeTestFile(t, apiKeyStorePath(svcVast, state), body)
+		got, err := loadAPIKey(svcVast, state, envMap(map[string]string{"KATAGO_GAAS_HOME": home}))
 		if err == nil || errors.Is(err, errNoAPIKey) || got != "" {
 			t.Errorf("中身 %.20q: %q, %v", body, got, err)
 		}
@@ -390,11 +390,11 @@ func TestLoadAPIKeyInvalidStore(t *testing.T) {
 func TestLoadAPIKeyUnreadableStore(t *testing.T) {
 	home, state := t.TempDir(), t.TempDir()
 	writeTestFile(t, filepath.Join(home, ".config", "vastai", "vast_api_key"), "legacykey\n")
-	if err := os.Mkdir(apiKeyStorePath(state), 0o700); err != nil {
+	if err := os.Mkdir(apiKeyStorePath(svcVast, state), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	// ほかの場所のキーで代用せず、エラーにする
-	got, err := loadAPIKey(state, envMap(map[string]string{"KATAGO_GAAS_HOME": home}))
+	got, err := loadAPIKey(svcVast, state, envMap(map[string]string{"KATAGO_GAAS_HOME": home}))
 	if err == nil || errors.Is(err, errNoAPIKey) {
 		t.Errorf("保存したキーを読めないのにエラーになりません: key=%q err=%v", got, err)
 	}
@@ -403,24 +403,24 @@ func TestLoadAPIKeyUnreadableStore(t *testing.T) {
 func TestSaveAPIKey(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "new", "state")
 	for _, key := range []string{"firstkey", "secondkey"} {
-		if err := saveAPIKey(state, key); err != nil {
+		if err := saveAPIKey(svcVast, state, key); err != nil {
 			t.Fatal(err)
 		}
-		got, err := loadAPIKey(state, envMap(map[string]string{"KATAGO_GAAS_HOME": t.TempDir()}))
+		got, err := loadAPIKey(svcVast, state, envMap(map[string]string{"KATAGO_GAAS_HOME": t.TempDir()}))
 		if err != nil || got != key {
 			t.Errorf("読み戻し = %q, %v", got, err)
 		}
 	}
 	wantNoTmp(t, state)
-	if st, err := os.Stat(apiKeyStorePath(state)); err != nil || runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
+	if st, err := os.Stat(apiKeyStorePath(svcVast, state)); err != nil || runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Errorf("保存したファイル = %v, %v", st, err)
 	}
 	for _, key := range []string{"", "a b", "a\nb"} {
-		if err := saveAPIKey(state, key); err == nil {
+		if err := saveAPIKey(svcVast, state, key); err == nil {
 			t.Errorf("%q を保存できました", key)
 		}
 	}
-	if got := readTestFile(t, apiKeyStorePath(state)); got != "secondkey" {
+	if got := readTestFile(t, apiKeyStorePath(svcVast, state)); got != "secondkey" {
 		t.Errorf("不正なキーで上書きされています: %q", got)
 	}
 }
@@ -550,7 +550,7 @@ func TestConfigErrorsDoNotEchoSecrets(t *testing.T) {
 	if len(warns) == 0 || strings.Contains(strings.Join(warns, " "), secret) {
 		t.Errorf("warns=%v", warns)
 	}
-	_, err = loadAPIKey(t.TempDir(), envMap(map[string]string{"KATAGO_GAAS_HOME": home, "VAST_API_KEY_FILE": secret}))
+	_, err = loadAPIKey(svcVast, t.TempDir(), envMap(map[string]string{"KATAGO_GAAS_HOME": home, "VAST_API_KEY_FILE": secret}))
 	if err == nil || strings.Contains(err.Error(), secret) {
 		t.Errorf("err=%v", err)
 	}

@@ -1,0 +1,5 @@
+{
+  "detail": "There are not enough free GPUs on the host machine to start this pod.",
+  "status": 400,
+  "title": "Bad Request"
+}

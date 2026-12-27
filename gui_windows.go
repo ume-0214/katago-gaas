@@ -129,6 +129,7 @@ const (
 	cSite
 	cKeyPage // 入力ウィンドウの「キーのページを開く」
 	cGPU     // 借りる GPU の選択欄
+	cService // 使うサービスの選択欄
 )
 
 // 選択欄(COMBOBOX)の合図と指示
@@ -214,9 +215,12 @@ func u16(s string) *uint16 {
 // gui は主ウィンドウの状態。画面のスレッドからだけ触る(queue だけは例外)。
 type gui struct {
 	hwnd, hStatus, hDetail, hStart, hStop, hDestroy, hLog, hSetup, hRefresh, hSite uintptr
-	hGPU, hGPUHint                                                                 uintptr
+	hGPU, hGPUHint, hService                                                       uintptr
 	font, bigFont                                                                  uintptr
 	scale                                                                          float64
+	imlStart, imlSetup                                                             uintptr // 1 つ目のボタンの絵柄(「起動」用と「初期設定をする」用)
+	startLabel                                                                     string  // いまの 1 つ目のボタンの名前
+	hTip                                                                           uintptr // ボタンの名前を出す部品
 
 	getenv func(string) string
 	app    *App
@@ -232,6 +236,7 @@ type gui struct {
 	closeWhenDone bool
 	needs         []string
 	refreshSeq    int
+	otherNote     string // 最後に表示した「ほかのサービスにインスタンスが残っている」知らせ(同じ内容を繰り返さない)
 
 	mu    sync.Mutex
 	queue []func()
@@ -379,17 +384,77 @@ func (g *gui) setStatus(status, detail string) {
 func (g *gui) updateButtons() {
 	idle := g.busy == ""
 	hasKey := g.app.cfg.APIKey != ""
-	label := "起動"
+	// 1 つ目のボタンは、初期設定が済むまでは「初期設定をする」(歯車)、済んだら「起動」(三角)になる。
+	label, iml := "起動", g.imlStart
 	if len(g.needs) > 0 {
-		label = "初期設定をする"
+		label, iml = "初期設定をする", g.imlSetup
 	}
-	setText(g.hStart, label)
+	if label != g.startLabel {
+		g.startLabel = label
+		text := label
+		if !g.setButtonGlyph(g.hStart, iml) {
+			// 絵柄を付けられないときは、どちらの状態も文字で表示する(前の絵柄を残さない)。
+			g.imlStart, g.imlSetup = 0, 0
+			if len(g.needs) > 0 {
+				text = "設定" // ボタンに収まる長さにする
+			}
+		}
+		setText(g.hStart, text)
+		g.setTip(g.hStart, cStart, label)
+		pInvalidateRect.Call(g.hStart, 0, 1)
+	}
 	enable(g.hStart, idle && (len(g.needs) > 0 || g.cfgBad == ""))
 	enable(g.hStop, hasKey && (idle || g.busy == "session" && !g.stopRequested && g.phase != phaseStopping))
 	enable(g.hDestroy, hasKey && idle)
 	enable(g.hSetup, idle)
 	enable(g.hRefresh, idle)
 	enable(g.hGPU, idle && !g.app.cfg.GPUCustom)
+	enable(g.hService, idle)
+}
+
+// syncService は、サービスの選択欄と、管理画面のボタンの名前を、いまの設定に合わせる。
+func (g *gui) syncService() {
+	cur := g.app.cfg.svc()
+	pSendMessage.Call(g.hService, cbResetContent, 0, 0)
+	for i, sv := range services {
+		pSendMessage.Call(g.hService, cbAddString, 0, uintptr(unsafe.Pointer(u16(sv.Name))))
+		if sv == cur {
+			pSendMessage.Call(g.hService, cbSetCurSel, uintptr(i), 0)
+		}
+	}
+	setText(g.hSite, cur.Name+" の管理画面")
+	enable(g.hService, g.busy == "")
+}
+
+// onService は、選択欄でサービスが選ばれたときの処理。設定ファイルに保存して読み直す。
+// 切り替える前のサービスのインスタンスには何もしない(残っていれば、状態の表示のときに知らせる)。
+func (g *gui) onService() {
+	if g.busy != "" {
+		g.syncService()
+		return
+	}
+	i, _, _ := pSendMessage.Call(g.hService, cbGetCurSel, 0, 0)
+	if int(i) < 0 || int(i) >= len(services) || services[i] == g.app.cfg.svc() {
+		return
+	}
+	sv := services[i]
+	err := os.MkdirAll(g.app.cfg.StateDir, 0o700)
+	if err == nil {
+		err = setIni(g.app.cfg.iniPath(), "SERVICE", sv.ID)
+	}
+	if err != nil {
+		g.app.say("サービスの選択を保存できませんでした: %v", err)
+		g.syncService()
+		return
+	}
+	g.reload(false)
+	if g.app.cfg.svc() == sv {
+		g.app.say("使うサービスを %s にしました", sv.Name)
+	} else {
+		g.app.say("使うサービスを変えられませんでした(環境変数 SERVICE が設定されていると、そちらが使われます)")
+	}
+	g.otherNote = ""
+	g.refresh()
 }
 
 // syncGPU は、選択欄と、その横の説明を、いまの設定に合わせる。
@@ -478,13 +543,13 @@ func (g *gui) setPhase(p string) {
 	if p == phaseAnalyzing {
 		// 料金を表示するために、使っているインスタンスの情報を1回取る
 		app := g.app
-		if id := app.activeID.Load(); id != 0 {
+		if id := app.active(); id != "" {
 			go func() {
 				inst, err := app.api.ShowInstance(context.Background(), 30*time.Second, id)
 				if err == nil && inst != nil {
 					g.post(func() {
 						// 取っている間に別のセッションに替わっていたら使わない
-						if g.busy == "session" && g.app == app && app.activeID.Load() == id {
+						if g.busy == "session" && g.app == app && app.active() == id {
 							g.price = inst.DphTotal
 						}
 					})
@@ -504,8 +569,24 @@ func (g *gui) refresh() {
 	g.refreshSeq++
 	seq := g.refreshSeq
 	app := g.app
+	// ほかのサービスに KataGo 用のインスタンスが残っていれば知らせる(何も変更しない)。
+	// いま選んでいるサービスの初期設定が済んでいなくても調べる(切り替えた直後に気づけるように)。
+	go func() {
+		note := strings.Join(otherServiceNotes(context.Background(), g.defDir, g.getenv, app.cfg), "\n")
+		g.post(func() {
+			if seq != g.refreshSeq || g.app != app || note == g.otherNote {
+				return
+			}
+			g.otherNote = note
+			for _, line := range strings.Split(note, "\n") {
+				if line != "" {
+					app.say("%s", line)
+				}
+			}
+		})
+	}()
 	if app.cfg.APIKey == "" {
-		g.setStatus("初期設定が必要です", "「初期設定をする」を押して、vast.ai の API キーなどを設定してください")
+		g.setStatus("初期設定が必要です", "「初期設定」を押して、"+app.cfg.svc().Name+" の API キーなどを設定してください")
 		return
 	}
 	if len(g.needs) > 0 {
@@ -557,7 +638,7 @@ func (g *gui) showSnapshot(l *listing, err error, credit string, pending bool) {
 	case len(mine) == 0 && l.others() != 0:
 		// このプログラムの対象外のインスタンスがあるので、課金が無いとは言い切らない
 		status = "KataGo 用のインスタンスなし"
-		detail = bal + fmt.Sprintf(" ・ ほかのインスタンスが %d 件あります(「vast.ai の管理画面」で確認してください)", l.others())
+		detail = bal + fmt.Sprintf(" ・ ほかのインスタンスが %d 件あります(「%s の管理画面」で確認してください)", l.others(), g.app.cfg.svc().Name)
 	case len(mine) == 0:
 		status = "インスタンスなし(課金は発生していません)"
 		detail = bal + " ・ 「起動」で新しく借ります(準備に数分かかります)"
@@ -616,7 +697,7 @@ func (g *gui) onStart() {
 	}
 	// 読み直した設定(API キーが変わっていることがある)でも初期設定が済んでいることを確かめる
 	if g.needs = g.app.setupNeeds(); len(g.needs) > 0 {
-		g.app.say("初期設定が済んでいません(未設定: %s)。「初期設定をする」を押してください", strings.Join(g.needs, "、"))
+		g.app.say("初期設定が済んでいません(未設定: %s)。「初期設定」を押してください", strings.Join(g.needs, "、"))
 		g.refresh()
 		return
 	}
@@ -692,7 +773,7 @@ func (g *gui) onSetup() {
 		return
 	}
 	if len(g.app.setupNeeds()) == 0 {
-		q := "初期設定は済んでいます。\r\n\r\nvast.ai の API キーを入れ直しますか?"
+		q := "初期設定は済んでいます。\r\n\r\n" + g.app.cfg.svc().Name + " の API キーを入れ直しますか?"
 		if g.msgBox(g.hwnd, q, mbYesNo|mbQuestion|mbDefault2) != idYes {
 			return
 		}
@@ -713,8 +794,8 @@ func (g *gui) runSetup() {
 	go func() {
 		ok := app.setup(context.Background(), guiSetupUI{g})
 		g.post(func() {
-			if ok && (g.getenv("VAST_API_KEY") != "" || g.getenv("VAST_API_KEY_FILE") != "") {
-				app.say("注意: 環境変数 VAST_API_KEY(または VAST_API_KEY_FILE)が設定されています。画面で保存したキーではなく、環境変数のキーが使われます")
+			if sv := app.cfg.svc(); ok && (g.getenv(sv.KeyEnv) != "" || g.getenv(sv.KeyFileEnv) != "") {
+				app.say("注意: 環境変数 %s(または %s)が設定されています。画面で保存したキーではなく、環境変数のキーが使われます", sv.KeyEnv, sv.KeyFileEnv)
 			}
 			g.busy = ""
 			if !app.keyRejected {
@@ -781,21 +862,21 @@ func (g *gui) pickFolder(title string) (string, bool) {
 
 // inputBox は API キーの入力ウィンドウを開いて、閉じられるまで待つ。
 func (g *gui) inputBox(message string) (string, bool) {
-	const w, h = 520, 250
+	const w, h = 520, 290
 	hInst, _, _ := pGetModuleHandle.Call(0)
 	var r winRect
 	pGetWindowRect.Call(g.hwnd, uintptr(unsafe.Pointer(&r)))
 	rc := winRect{0, 0, int32(g.px(w)), int32(g.px(h))}
 	pAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&rc)), wsDialog, 0, wsExDlgFrame)
-	dlg, _, _ := pCreateWindowEx.Call(wsExDlgFrame, uintptr(unsafe.Pointer(u16(inputClass))), uintptr(unsafe.Pointer(u16("vast.ai の API キー"))),
+	dlg, _, _ := pCreateWindowEx.Call(wsExDlgFrame, uintptr(unsafe.Pointer(u16(inputClass))), uintptr(unsafe.Pointer(u16(g.app.cfg.svc().Name+" の API キー"))),
 		wsDialog, uintptr(r.left+int32(g.px(30))), uintptr(r.top+int32(g.px(60))), uintptr(rc.right-rc.left), uintptr(rc.bottom-rc.top), g.hwnd, 0, hInst, 0)
 	if dlg == 0 {
 		return "", false
 	}
 	in := &g.input
 	in.hwnd, in.done, in.ok, in.text = dlg, false, false, ""
-	g.control(dlg, "STATIC", message, ssNoPrefix, 0, 16, 14, w-32, 110, 0)
-	in.edit = g.control(dlg, "EDIT", "", wsTabStop|esAutoH|esPassword, wsExEdge, 16, 132, w-32, 26, 0)
+	g.control(dlg, "STATIC", message, ssNoPrefix, 0, 16, 14, w-32, 150, 0)
+	in.edit = g.control(dlg, "EDIT", "", wsTabStop|esAutoH|esPassword, wsExEdge, 16, 172, w-32, 26, 0)
 	g.control(dlg, "BUTTON", "OK", wsTabStop|bsDefault, 0, w-16-100-8-100, h-16-32, 100, 32, idOK)
 	g.control(dlg, "BUTTON", "キャンセル", wsTabStop, 0, w-16-100, h-16-32, 100, 32, idCancel)
 	g.control(dlg, "BUTTON", "キーのページを開く", wsTabStop, 0, 16, h-16-32, 170, 32, cKeyPage)
@@ -837,7 +918,7 @@ func inputProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			g.input.done = true
 			return 0
 		case cKeyPage:
-			openURL(hwnd, apiKeyPageURL)
+			openURL(hwnd, g.app.cfg.svc().KeyPageURL)
 			return 0
 		}
 	case wmClose:
@@ -892,10 +973,14 @@ func mainProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			g.reload(false)
 			g.refresh()
 		case cSite:
-			openURL(hwnd, consoleURL)
+			openURL(hwnd, g.app.cfg.consoleURL())
 		case cGPU:
 			if (wp>>16)&0xffff == cbnSelChange {
 				g.onGPU()
+			}
+		case cService:
+			if (wp>>16)&0xffff == cbnSelChange {
+				g.onService()
 			}
 		}
 		return 0
@@ -924,7 +1009,7 @@ func mainProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 // setApp は、設定を差し替えた新しい App に切り替える(処理をしていないときだけ呼ぶ)。
 // 裏で動いている状態の確認などは、切り替える前の App を使い続けるので、互いに影響しない。
 func (g *gui) setApp(cfg *Config) {
-	g.app = &App{cfg: cfg, api: newAPI(cfg), out: g.app.out}
+	g.app = &App{cfg: cfg, api: newProvider(cfg), out: g.app.out}
 }
 
 // reload は設定と API キーを読み直す。strict のときは、設定に誤りがあれば知らせて false を返す。
@@ -938,12 +1023,13 @@ func (g *gui) reload(strict bool) bool {
 		return false
 	}
 	g.cfgBad = strings.Join(warns, " / ")
-	key, kerr := loadAPIKey(cfg.StateDir, g.getenv)
+	key, kerr := loadAPIKey(cfg.svc(), cfg.StateDir, g.getenv)
 	if kerr != nil && !errors.Is(kerr, errNoAPIKey) {
 		g.app.say("%v", kerr)
 	}
 	cfg.APIKey = key
 	g.setApp(cfg)
+	g.syncService()
 	g.syncGPU()
 	if g.cfgBad != "" {
 		g.app.say("設定に誤りがあります: %s", g.cfgBad)
@@ -979,7 +1065,7 @@ func runGUI(getenv func(string) string) int {
 		pSetProcessDPIAware.Call()
 	}
 	pOleInitialize.Call(0)
-	icc := struct{ size, icc uint32 }{8, 0x4000} // 標準の部品
+	icc := struct{ size, icc uint32 }{8, 0x4000 | 0x00FF} // 標準の部品と、ボタンの名前を出す部品
 	pInitCommonCtrl.Call(uintptr(unsafe.Pointer(&icc)))
 
 	defDir, err := defaultStateDir(getenv)
@@ -1030,7 +1116,7 @@ func runGUI(getenv func(string) string) int {
 	registerClass(mainClass, mainProc, icon)
 	registerClass(inputClass, inputProc, icon)
 
-	const cw, ch = 620, 486
+	const cw, ch = 620, 518
 	rc := winRect{0, 0, int32(g.px(cw)), int32(g.px(ch))}
 	pAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&rc)), wsMainWindow, 0, 0)
 	ww, wh := rc.right-rc.left, rc.bottom-rc.top
@@ -1055,22 +1141,45 @@ func runGUI(getenv func(string) string) int {
 	}
 
 	const m, iw = 16, cw - 32
-	g.hStatus = g.control(g.hwnd, "STATIC", "", ssNoPrefix, 0, m, 14, iw, 30, 0)
+	// 上の段: 左に状態、右に主な操作の 3 つ(絵柄だけのボタン)。その下に、状態の補足を幅いっぱいに出す。
+	const bw, bh, bgap, by = 40, 32, 6, 15
+	const bx = m + iw - 3*bw - 2*bgap
+	g.hStatus = g.control(g.hwnd, "STATIC", "", ssNoPrefix, 0, m, 16, bx-m-12, 30, 0)
 	pSendMessage.Call(g.hStatus, wmSetFont, g.bigFont, 1)
-	g.hDetail = g.control(g.hwnd, "STATIC", "", ssNoPrefix, 0, m, 48, iw, 22, 0)
-	g.hStart = g.control(g.hwnd, "BUTTON", "起動", wsTabStop|bsDefault, 0, m, 82, 220, 44, cStart)
-	g.hStop = g.control(g.hwnd, "BUTTON", "停止", wsTabStop, 0, m+230, 82, 174, 44, cStop)
-	g.hDestroy = g.control(g.hwnd, "BUTTON", "破棄", wsTabStop, 0, m+414, 82, 174, 44, cDestroy)
-	g.control(g.hwnd, "STATIC", "借りる GPU:", ssNoPrefix, 0, m, 142, 76, 22, 0)
-	// 高さには、開いたときの一覧の分を含める
-	g.hGPU = g.control(g.hwnd, "COMBOBOX", "", wsTabStop|wsVScroll|cbsDropDownList, 0, m+78, 138, 150, 200, cGPU)
-	g.hGPUHint = g.control(g.hwnd, "STATIC", "", ssNoPrefix, 0, m+240, 142, iw-240, 22, 0)
-	g.hLog = g.control(g.hwnd, "EDIT", "", wsTabStop|wsVScroll|esMultiline|esReadOnly|esAutoV, wsExEdge, m, 174, iw, 256, 0)
+	g.hStart = g.control(g.hwnd, "BUTTON", "起動", wsTabStop|bsDefault, 0, bx, by, bw, bh, cStart)
+	g.hStop = g.control(g.hwnd, "BUTTON", "停止", wsTabStop, 0, bx+bw+bgap, by, bw, bh, cStop)
+	g.hDestroy = g.control(g.hwnd, "BUTTON", "破棄", wsTabStop, 0, bx+2*(bw+bgap), by, bw, bh, cDestroy)
+	glyph := int(g.px(16))
+	g.imlStart = glyphImageList(glyph, colorStart, glyphPlay, glyphPlayLine)
+	g.imlSetup = glyphImageList(glyph, colorSetup, glyphSetup)
+	if g.imlStart == 0 || g.imlSetup == 0 {
+		g.imlStart, g.imlSetup = 0, 0 // 片方だけ作れたときも、1 つ目のボタンは文字で表示する
+	}
+	g.startLabel = "起動"
+	if !g.setButtonGlyph(g.hStart, g.imlStart) {
+		g.imlStart, g.imlSetup = 0, 0
+	}
+	g.setButtonGlyph(g.hStop, glyphImageList(glyph, colorStop, glyphStop, glyphStopLine))
+	g.setButtonGlyph(g.hDestroy, glyphImageList(glyph, colorDestroy, glyphDelete))
+	g.addTip(g.hStart, cStart, bx, by, bw, bh, "起動")
+	g.addTip(g.hStop, cStop, bx+bw+bgap, by, bw, bh, "停止")
+	g.addTip(g.hDestroy, cDestroy, bx+2*(bw+bgap), by, bw, bh, "破棄")
+	g.hDetail = g.control(g.hwnd, "STATIC", "", ssNoPrefix, 0, m, 62, iw, 22, 0)
+	// 選択欄。高さには、開いたときの一覧の分を含める
+	const y2 = 96
+	g.control(g.hwnd, "STATIC", "サービス:", ssNoPrefix, 0, m, y2+4, 76, 22, 0)
+	g.hService = g.control(g.hwnd, "COMBOBOX", "", wsTabStop|wsVScroll|cbsDropDownList, 0, m+78, y2, 150, 200, cService)
+	g.control(g.hwnd, "STATIC", "借りる GPU:", ssNoPrefix, 0, m, y2+36, 76, 22, 0)
+	g.hGPU = g.control(g.hwnd, "COMBOBOX", "", wsTabStop|wsVScroll|cbsDropDownList, 0, m+78, y2+32, 150, 200, cGPU)
+	g.hGPUHint = g.control(g.hwnd, "STATIC", "", ssNoPrefix, 0, m+240, y2+36, iw-240, 22, 0)
+	// 記録欄と、下のボタン
+	const y3, y4 = y2 + 68, ch - 12 - 30
+	g.hLog = g.control(g.hwnd, "EDIT", "", wsTabStop|wsVScroll|esMultiline|esReadOnly|esAutoV, wsExEdge, m, y3, iw, y4-12-y3, 0)
 	pSendMessage.Call(g.hLog, emSetLimit, 0, 0)
-	g.hSetup = g.control(g.hwnd, "BUTTON", "初期設定", wsTabStop, 0, m, 442, 120, 30, cSetup)
-	g.hRefresh = g.control(g.hwnd, "BUTTON", "状態を更新", wsTabStop, 0, m+130, 442, 120, 30, cRefresh)
-	g.hSite = g.control(g.hwnd, "BUTTON", "vast.ai の管理画面", wsTabStop, 0, m+260, 442, 170, 30, cSite)
-	g.control(g.hwnd, "STATIC", "v"+version, ssNoPrefix|0x0002, 0, m+440, 448, iw-440, 20, 0) // 右寄せ
+	g.hSetup = g.control(g.hwnd, "BUTTON", "初期設定", wsTabStop, 0, m, y4, 120, 30, cSetup)
+	g.hRefresh = g.control(g.hwnd, "BUTTON", "状態を更新", wsTabStop, 0, m+130, y4, 120, 30, cRefresh)
+	g.hSite = g.control(g.hwnd, "BUTTON", "", wsTabStop, 0, m+260, y4, 170, 30, cSite)
+	g.control(g.hwnd, "STATIC", "v"+version, ssNoPrefix|0x0002, 0, m+440, y4+6, iw-440, 20, 0) // 右寄せ
 
 	out := &Out{w: &guiWriter{g: g}}
 	if f := openLog(cfg.logPath()); f != nil {
@@ -1078,9 +1187,9 @@ func runGUI(getenv func(string) string) int {
 		out.log = f
 		fmt.Fprintf(f, "%s --- window\n", time.Now().Format("2006-01-02 15:04:05"))
 	}
-	key, kerr := loadAPIKey(cfg.StateDir, getenv)
+	key, kerr := loadAPIKey(cfg.svc(), cfg.StateDir, getenv)
 	cfg.APIKey = key
-	g.app = &App{cfg: cfg, api: newAPI(cfg), out: out}
+	g.app = &App{cfg: cfg, api: newProvider(cfg), out: out}
 	if kerr != nil && !errors.Is(kerr, errNoAPIKey) {
 		g.app.say("%v", kerr)
 	}
@@ -1088,6 +1197,7 @@ func runGUI(getenv func(string) string) int {
 		g.app.say("設定に誤りがあります(その項目は既定値で動きます。直すまで解析は始められません): %s", g.cfgBad)
 		g.app.say("設定ファイル: %s", cfg.iniPath())
 	}
+	g.syncService()
 	g.syncGPU()
 
 	pSetTimer.Call(g.hwnd, 1, 1000, 0)

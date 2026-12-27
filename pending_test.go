@@ -122,7 +122,7 @@ func TestPendingExpiry(t *testing.T) {
 	if _, ok := e.app.pendingLeft(now); ok {
 		t.Fatal("記録が無いのに未解決")
 	}
-	if err := e.app.markPending(123, now.Add(-9*time.Minute)); err != nil {
+	if err := e.app.markPending("123", now.Add(-9*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if left, ok := e.app.pendingLeft(now); !ok || left <= 0 || left > time.Minute+time.Second {
@@ -131,7 +131,7 @@ func TestPendingExpiry(t *testing.T) {
 	wantRC(t, e.app.start(bg), 1)
 	e.wantCreates()
 
-	if err := e.app.markPending(123, now.Add(-11*time.Minute)); err != nil {
+	if err := e.app.markPending("123", now.Add(-11*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	// 期限切れの記録は無効として扱う。確かめるだけでは記録を変更しない(表示のためにも呼ばれるので)。

@@ -19,13 +19,13 @@ import (
 	"unicode/utf8"
 )
 
-// 初期設定: vast.ai の API キー、SSH の鍵、LizzieYzy のエンジン登録を整える。
+// 初期設定: 使うサービスの API キー、SSH の鍵、LizzieYzy のエンジン登録を整える。
 // 画面とのやり取りは setupUI を通す(テストでは差し替える)。
 
 const (
-	engineName       = "KataGo (vast.ai)"
-	apiKeyPageURL    = "https://cloud.vast.ai/manage-keys/"
-	billingPageURL   = "https://cloud.vast.ai/billing/"
+	engineName = "KataGo (katago-gaas)"
+	// legacyEngineName は、対応するサービスが vast.ai だけだったころの登録名。登録し直すときに engineName に直す。
+	legacyEngineName = "KataGo (vast.ai)"
 	lizzieReleaseURL = "https://github.com/yzyray/lizzieyzy/releases"
 )
 
@@ -140,7 +140,8 @@ func (c *Config) keyRegisteredPath() string {
 	return filepath.Join(c.StateDir, "ssh_key_registered.txt")
 }
 
-// keyRegisteredLocally は、いまの公開鍵を vast.ai に登録済みと記録してあるかどうか。
+// keyRegisteredLocally は、いまの公開鍵をサービスのアカウントに登録済みと記録してあるかどうか
+// (公開鍵をアカウントに登録しておくサービス = vast.ai で使う)。
 func (a *App) keyRegisteredLocally() bool {
 	k, err := readPublicKey(a.cfg.KeyFile + ".pub")
 	if err != nil {
@@ -156,15 +157,20 @@ func (a *App) registeredStamp(normalizedKey string) string {
 	return keyStamp(normalizedKey + "|" + keyStamp(a.cfg.APIKey))
 }
 
-// ensureKeyRegistered は公開鍵が vast.ai のアカウントに登録されているようにする。
+// ensureKeyRegistered は公開鍵がサービスのアカウントに登録されているようにする。
 // added は、この呼び出しで新しく登録したかどうか。
 func (a *App) ensureKeyRegistered(ctx context.Context) (added bool, err error) {
+	name := a.cfg.svc().Name
+	reg, ok := a.api.(keyRegistrar)
+	if !ok {
+		return false, fmt.Errorf("%s では SSH 鍵の登録を扱えません", name)
+	}
 	k, err := readPublicKey(a.cfg.KeyFile + ".pub")
 	if err != nil {
 		return false, err
 	}
 	has := func() (bool, error) {
-		keys, err := a.api.ListSSHKeys(ctx, 60*time.Second)
+		keys, err := reg.ListSSHKeys(ctx, 60*time.Second)
 		if err != nil {
 			return false, err
 		}
@@ -175,17 +181,17 @@ func (a *App) ensureKeyRegistered(ctx context.Context) (added bool, err error) {
 		}
 		return false, nil
 	}
-	ok, err := has()
+	ok, err = has()
 	if err != nil {
-		return false, fmt.Errorf("vast.ai に登録された SSH 鍵の一覧を取得できませんでした: %v", err)
+		return false, fmt.Errorf("%s に登録された SSH 鍵の一覧を取得できませんでした: %v", name, err)
 	}
 	if !ok {
-		if err := a.api.AddSSHKey(ctx, 60*time.Second, k+" katago-gaas"); err != nil {
-			return false, fmt.Errorf("SSH 鍵を vast.ai に登録できませんでした: %v", err)
+		if err := reg.AddSSHKey(ctx, 60*time.Second, k+" katago-gaas"); err != nil {
+			return false, fmt.Errorf("SSH 鍵を %s に登録できませんでした: %v", name, err)
 		}
 		// 登録されたことを一覧で確かめる
 		if ok, err = has(); err != nil || !ok {
-			return false, errors.New("SSH 鍵を vast.ai に登録しましたが、一覧で確かめられませんでした")
+			return false, fmt.Errorf("SSH 鍵を %s に登録しましたが、一覧で確かめられませんでした", name)
 		}
 		added = true
 	}
@@ -366,12 +372,11 @@ func lizzieEngineState(dir, command string) (lizzieEngine, error) {
 	return st, nil
 }
 
-// registerLizzieEngine は LizzieYzy の設定にエンジン「KataGo (vast.ai)」を登録する。
-// すでにこの仕組みのエンジンがあれば、コマンドだけをいまのものに直す。
+// registerLizzieEngine は LizzieYzy の設定にエンジン「KataGo (katago-gaas)」を登録する。
+// すでにこの仕組みのエンジンがあれば、コマンドだけをいまのものに直す(以前の登録名のままなら、名前も直す)。
 // makeDefault のときは既定のエンジンにする(ほかのエンジンが無いときは常に既定にする)。
 // 変更する前に、元の設定を config.txt.katago-gaas.bak に1度だけ控える。
 func registerLizzieEngine(dir, command string, makeDefault bool) error {
-	path := filepath.Join(dir, "config.txt")
 	root, exists, err := readLizzieConfig(dir)
 	if err != nil {
 		return err
@@ -388,6 +393,9 @@ func registerLizzieEngine(dir, command string, makeDefault bool) error {
 		}
 		if c, _ := m["command"].(string); isOurEngine(c) {
 			m["command"] = command // 重複して登録されていたら、どれもいまのコマンドに直す
+			if n, _ := m["name"].(string); n == legacyEngineName {
+				m["name"] = engineName
+			}
 			if found {
 				m["isDefault"] = false
 				continue
@@ -419,7 +427,42 @@ func registerLizzieEngine(dir, command string, makeDefault bool) error {
 		}
 	}
 	leelaz["engine-settings-list"] = list
+	return saveLizzieConfig(dir, root, exists)
+}
 
+// renameLegacyLizzieEngine は、以前の登録名のまま残っているこの仕組みのエンジンの、名前だけをいまの名前に直す。
+// コマンド・既定の指定・並び順は変えない。直すものが無ければ、何も書き込まずに false を返す。
+func renameLegacyLizzieEngine(dir string) (bool, error) {
+	root, exists, err := readLizzieConfig(dir)
+	if err != nil || !exists {
+		return false, err
+	}
+	_, list, err := engineList(root, false)
+	if err != nil {
+		return false, err
+	}
+	renamed := false
+	for _, e := range list {
+		m, _ := e.(map[string]any)
+		if m == nil {
+			continue
+		}
+		c, _ := m["command"].(string)
+		if n, _ := m["name"].(string); n == legacyEngineName && isOurEngine(c) {
+			m["name"] = engineName
+			renamed = true
+		}
+	}
+	if !renamed {
+		return false, nil
+	}
+	return true, saveLizzieConfig(dir, root, true)
+}
+
+// saveLizzieConfig は LizzieYzy の設定を書き込む。
+// すでに設定があるとき(exists)は、書き込む前に、元の設定を config.txt.katago-gaas.bak に1度だけ控える。
+func saveLizzieConfig(dir string, root map[string]any, exists bool) error {
+	path := filepath.Join(dir, "config.txt")
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -453,10 +496,17 @@ func registerLizzieEngine(dir, command string, makeDefault bool) error {
 // 空なら初期設定は済んでいる。
 func (a *App) setupNeeds() []string {
 	var needs []string
+	svc := a.cfg.svc()
 	if a.cfg.APIKey == "" {
-		needs = append(needs, "vast.ai の API キー")
+		needs = append(needs, svc.Name+" の API キー")
 	}
-	if !a.keyRegisteredLocally() {
+	keyOK := svc.RegisterKey && a.keyRegisteredLocally()
+	if !svc.RegisterKey {
+		// 公開鍵は借りるときに渡すので、手元に鍵があればよい
+		_, err := readPublicKey(a.cfg.KeyFile + ".pub")
+		keyOK = err == nil
+	}
+	if !keyOK {
 		needs = append(needs, "SSH の鍵")
 	} else if _, err := os.Stat(a.cfg.KeyFile); err != nil {
 		needs = append(needs, "SSH の鍵")
@@ -478,10 +528,14 @@ func (a *App) setup(ctx context.Context, ui setupUI) bool {
 		return false
 	}
 
-	// 1. vast.ai の API キー
-	a.say("初期設定 1/3: vast.ai の API キーを確かめます")
-	msg := "vast.ai の API キーを貼り付けてください。\r\n\r\n" +
-		"API キーは vast.ai の「Keys」ページで作れます(下のボタンで開きます)。\r\n" +
+	// 1. API キー
+	svc := cfg.svc()
+	name := svc.Name
+	noCredit := name + " の残高がありません。\r\nGPU を借りるには、" + name + " の Billing ページでチャージしてください。\r\n" + svc.BillingURL
+	offline := name + " に接続できませんでした。\r\nインターネット接続を確かめて、もう一度「初期設定」を実行してください。"
+	a.say("初期設定 1/3: %s の API キーを確かめます", name)
+	msg := name + " の API キーを貼り付けてください。\r\n\r\n" +
+		svc.KeyHelp + "\r\n" +
 		"キーはこの PC の中に、あなたの Windows アカウントでだけ読める形で保存します。"
 	for {
 		if cfg.APIKey == "" {
@@ -495,21 +549,26 @@ func (a *App) setup(ctx context.Context, ui setupUI) bool {
 				msg = "API キーの形が正しくありません。もう一度貼り付けてください。"
 				continue
 			}
-			a.api.Key = key
+			a.api.SetKey(key)
 			credit, err := a.api.CheckKey(ctx, 30*time.Second)
 			if errors.Is(err, errBadKey) {
-				a.api.Key = ""
-				msg = "この API キーは vast.ai に受け付けられませんでした。\r\nキーを確かめて、もう一度貼り付けてください。"
+				a.api.SetKey("")
+				msg = "この API キーは " + name + " に受け付けられませんでした。\r\nキーを確かめて、もう一度貼り付けてください。"
+				continue
+			}
+			if errors.Is(err, errKeyScope) {
+				a.api.SetKey("")
+				msg = "この API キーには、必要な権限が付いていません。\r\n" + svc.KeyHelp + "\r\nキーを作り直して、もう一度貼り付けてください。"
 				continue
 			}
 			if err != nil {
-				a.api.Key = ""
-				a.say("vast.ai に接続できませんでした: %v", err)
-				ui.Info("vast.ai に接続できませんでした。\r\nインターネット接続を確かめて、もう一度「初期設定」を実行してください。")
+				a.api.SetKey("")
+				a.say("%s に接続できませんでした: %v", name, err)
+				ui.Info(offline)
 				return false
 			}
-			if err := saveAPIKey(cfg.StateDir, key); err != nil {
-				a.api.Key = ""
+			if err := saveAPIKey(svc, cfg.StateDir, key); err != nil {
+				a.api.SetKey("")
 				a.say("API キーを保存できませんでした: %v", err)
 				return false
 			}
@@ -517,26 +576,32 @@ func (a *App) setup(ctx context.Context, ui setupUI) bool {
 			a.keyRejected = false
 			a.say("API キーを保存しました。残高: $%s", formatMoney(credit))
 			if credit <= 0 {
-				ui.Info("vast.ai の残高がありません。\r\nGPU を借りるには、vast.ai の Billing ページでチャージしてください。\r\n" + billingPageURL)
+				ui.Info(noCredit)
 			}
 			break
 		}
 		credit, err := a.api.CheckKey(ctx, 30*time.Second)
-		if errors.Is(err, errBadKey) {
-			a.say("保存されている API キーが vast.ai に受け付けられませんでした。入力し直してください")
-			cfg.APIKey, a.api.Key = "", ""
+		if errors.Is(err, errBadKey) || errors.Is(err, errKeyScope) {
+			if errors.Is(err, errKeyScope) {
+				a.say("保存されている API キーには、必要な権限が付いていません。入力し直してください")
+				msg = "保存されている API キーには、必要な権限が付いていません。\r\n" + svc.KeyHelp + "\r\n新しい API キーを貼り付けてください。"
+			} else {
+				a.say("保存されている API キーが %s に受け付けられませんでした。入力し直してください", name)
+				msg = "保存されている API キーは " + name + " に受け付けられませんでした。\r\n新しい API キーを貼り付けてください。"
+			}
+			cfg.APIKey = ""
+			a.api.SetKey("")
 			a.keyRejected = true
-			msg = "保存されている API キーは vast.ai に受け付けられませんでした。\r\n新しい API キーを貼り付けてください。"
 			continue
 		}
 		if err != nil {
-			a.say("vast.ai に接続できませんでした: %v", err)
-			ui.Info("vast.ai に接続できませんでした。\r\nインターネット接続を確かめて、もう一度「初期設定」を実行してください。")
+			a.say("%s に接続できませんでした: %v", name, err)
+			ui.Info(offline)
 			return false
 		}
 		a.say("API キーは有効です。残高: $%s", formatMoney(credit))
 		if credit <= 0 {
-			ui.Info("vast.ai の残高がありません。\r\nGPU を借りるには、vast.ai の Billing ページでチャージしてください。\r\n" + billingPageURL)
+			ui.Info(noCredit)
 		}
 		break
 	}
@@ -556,18 +621,28 @@ func (a *App) setup(ctx context.Context, ui setupUI) bool {
 	if created {
 		a.say("SSH の鍵を作りました: %s", cfg.KeyFile)
 	}
-	added, err := a.ensureKeyRegistered(ctx)
-	if err != nil {
-		a.say("%v", err)
-		return false
-	}
-	if added {
-		a.say("SSH の公開鍵を vast.ai に登録しました")
-		if l, err := a.peek(ctx, 60*time.Second); err == nil && len(l.mine()) > 0 {
-			a.say("注意: すでにある KataGo 用のインスタンスには、新しい鍵が入っていません。「破棄」を実行してから起動してください")
+	if svc.RegisterKey {
+		added, err := a.ensureKeyRegistered(ctx)
+		if err != nil {
+			a.say("%v", err)
+			return false
+		}
+		if added {
+			a.say("SSH の公開鍵を %s に登録しました", name)
+			if l, err := a.peek(ctx, 60*time.Second); err == nil && len(l.mine()) > 0 {
+				a.say("注意: すでにある KataGo 用のインスタンスには、新しい鍵が入っていません。「破棄」を実行してから起動してください")
+			}
+		} else {
+			a.say("SSH の公開鍵は %s に登録済みです", name)
 		}
 	} else {
-		a.say("SSH の公開鍵は vast.ai に登録済みです")
+		// 公開鍵は、GPU を借りるときに渡す(アカウントへの登録は要らない)。
+		a.say("SSH の鍵は用意できています(公開鍵は、GPU を借りるときに %s へ渡します)", name)
+		if created {
+			if l, err := a.peek(ctx, 60*time.Second); err == nil && len(l.mine()) > 0 {
+				a.say("注意: すでにある KataGo 用のインスタンスには、新しい鍵が入っていません。「破棄」を実行してから起動してください")
+			}
+		}
 	}
 
 	// 3. LizzieYzy

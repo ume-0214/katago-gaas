@@ -16,11 +16,10 @@ import (
 	"unicode/utf8"
 )
 
-const consoleURL = "https://console.vast.ai/instances/"
-
 // Config は実行時の設定。既定値 < 設定ファイル(katago-gaas.ini) < 環境変数 の順で決まる。
 type Config struct {
-	APIBase string // 例: https://console.vast.ai/api
+	Service *service // 使うサービス(nil なら vast.ai)
+	APIBase string   // 例: https://console.vast.ai/api
 	APIKey  string
 
 	Label string
@@ -71,16 +70,33 @@ func scale(d time.Duration, f float64) time.Duration {
 	return r
 }
 
+// svc は使うサービス。
+func (c *Config) svc() *service {
+	if c.Service == nil {
+		return svcVast
+	}
+	return c.Service
+}
+
+// consoleURL は、使うサービスの管理画面。
+func (c *Config) consoleURL() string { return c.svc().ConsoleURL }
+
+// ロックと中止の合図は、どのサービスを選んでいても共通(同時に動かす操作は1つだけ)。
+// 避けるマシンと、結果が不明な「借りる要求」の記録は、サービスごとに分ける。
 func (c *Config) startLockPath() string   { return filepath.Join(c.StateDir, ".start.lock") }
 func (c *Config) sessionLockPath() string { return filepath.Join(c.StateDir, ".session.lock") }
 func (c *Config) cancelFlagPath() string  { return filepath.Join(c.StateDir, ".cancel") }
-func (c *Config) badMachinesPath() string { return filepath.Join(c.StateDir, "bad_machines.txt") }
-func (c *Config) createLogPath() string   { return filepath.Join(c.StateDir, "last_create_error.log") }
-func (c *Config) logPath() string         { return filepath.Join(c.StateDir, "katago-gaas.log") }
-func (c *Config) iniPath() string         { return filepath.Join(c.StateDir, "katago-gaas.ini") }
+func (c *Config) badMachinesPath() string {
+	return filepath.Join(c.StateDir, "bad_machines"+c.svc().Suffix+".txt")
+}
+func (c *Config) createLogPath() string { return filepath.Join(c.StateDir, "last_create_error.log") }
+func (c *Config) logPath() string       { return filepath.Join(c.StateDir, "katago-gaas.log") }
+func (c *Config) iniPath() string       { return filepath.Join(c.StateDir, "katago-gaas.ini") }
 
 // apiKeyStorePath は、初期設定で入力された API キーの保存先(Windows ではユーザーごとに暗号化して保存する)。
-func apiKeyStorePath(stateDir string) string { return filepath.Join(stateDir, "api_key.dat") }
+func apiKeyStorePath(svc *service, stateDir string) string {
+	return filepath.Join(stateDir, svc.KeyStore)
+}
 
 // defaultStateDir は設定・ログなどを置く既定のフォルダ。
 // Windows では %LOCALAPPDATA%\katago-gaas、それ以外ではホームの .katago-gaas。
@@ -230,7 +246,16 @@ func loadConfigMode(defDir string, getenv func(string) string, lenient bool) (cf
 		sshDef = filepath.Join(root, "System32", "OpenSSH", "ssh.exe")
 	}
 
-	// GPU の種類。料金の上限と、vast.ai で探す名前の既定値は、種類ごとに決まる。
+	// 使うサービス。接続先・イメージ・料金の上限などの既定値は、サービスごとに決まる。
+	svc, ok := findService(get("SERVICE", svcVast.ID))
+	if !ok {
+		if err := bad("SERVICE は %s のどちらかで指定してください: %s", serviceIDs(" / "), get("SERVICE", "")); err != nil {
+			return nil, warns, err
+		}
+		svc = svcVast
+	}
+
+	// GPU の種類。料金の上限と、探すときの名前の既定値は、種類ごとに決まる。
 	preset, ok := findGPUPreset(get("GPU", gpuPresets[0].Name))
 	if !ok {
 		if err := bad("GPU は %s のどれかで指定してください: %s", gpuPresetNames(" / "), get("GPU", "")); err != nil {
@@ -239,13 +264,15 @@ func loadConfigMode(defDir string, getenv func(string) string, lenient bool) (cf
 		preset = gpuPresets[0]
 	}
 
+	maxPrice := svc.MaxPrices[preset.Name]
 	c := &Config{
+		Service:          svc,
 		GPU:              preset.Name,
 		GPUCustom:        get("GPU_NAMES", "") != "",
-		APIBase:          strings.TrimRight(get("VAST_API_BASE", "https://console.vast.ai/api"), "/"),
+		APIBase:          strings.TrimRight(get(svc.APIBaseKey, svc.APIBase), "/"),
 		Label:            get("KATAGO_LABEL", "katago"),
-		Image:            get("KATAGO_IMAGE", "nvidia/cuda:12.8.1-cudnn-runtime-ubuntu22.04"),
-		MaxPrice:         get("MAX_PRICE", preset.MaxPrice),
+		Image:            get("KATAGO_IMAGE", svc.Image),
+		MaxPrice:         get("MAX_PRICE", maxPrice),
 		MaxStoragePrice:  get("MAX_STORAGE_PRICE", "0.25"),
 		GPUNames:         splitList(get("GPU_NAMES", strings.Join(preset.Names, ","))),
 		ExcludeCountries: splitList(get("EXCLUDE_COUNTRIES", "CN")),
@@ -253,26 +280,26 @@ func loadConfigMode(defDir string, getenv func(string) string, lenient bool) (cf
 		StateDir:         stateDir,
 		SSHExe:           get("SSH_EXE", sshDef),
 		SSHConf:          filepath.Join(home, ".ssh", "katago_gaas.conf"),
-		KnownHosts:       filepath.Join(home, ".ssh", "known_hosts_katago_gaas"),
+		KnownHosts:       filepath.Join(home, ".ssh", "known_hosts_katago_gaas"+svc.Suffix),
 		KeyFile:          get("SSH_KEY", filepath.Join(home, ".ssh", "vast_ed25519")),
 		LizzieDir:        get("LIZZIE_DIR", filepath.Join(home, "LizzieYzy", "2023-06-15-windows64")),
 		WaitScale:        1,
 		OpScale:          1,
 	}
 
-	if !safeAPIBase(c.APIBase) {
+	if !safeAPIBase(c.APIBase, svc.APIHost) {
 		// API キーを付けて送るので、暗号化されない接続先は受け付けない。
-		if err := bad("VAST_API_BASE は vast.ai の https:// の接続先である必要があります"); err != nil {
+		if err := bad("%s は %s の https:// の接続先である必要があります", svc.APIBaseKey, svc.Name); err != nil {
 			return nil, warns, err
 		}
-		c.APIBase = "https://console.vast.ai/api"
+		c.APIBase = svc.APIBase
 	}
 
 	ints := []struct {
 		key, def string
 		dst      *int
 	}{
-		{"DISK_GB", strconv.Itoa(minDiskGB), &c.DiskGB},
+		{"DISK_GB", strconv.Itoa(svc.MinDiskGB), &c.DiskGB},
 		{"IDLE_LIMIT_MIN", "30", &c.IdleLimitMin},
 		{"MAX_HOURS", "6", &c.MaxHours},
 		{"BOOT_TIMEOUT_SEC", "420", &c.BootTimeoutSec},
@@ -289,13 +316,13 @@ func loadConfigMode(defDir string, getenv func(string) string, lenient bool) (cf
 		}
 		*it.dst, _ = strconv.Atoi(v)
 	}
-	if c.DiskGB < minDiskGB {
-		c.DiskGB = minDiskGB // これより小さく頼んでも、割り当ても課金も minDiskGB になる
+	if c.DiskGB < svc.MinDiskGB {
+		c.DiskGB = svc.MinDiskGB // これより小さく頼んでも、割り当ても課金もこの容量になる(RunPod では借りられない)
 	}
 	for _, it := range []struct {
 		key, def string
 		dst      *string
-	}{{"MAX_PRICE", preset.MaxPrice, &c.MaxPrice}, {"MAX_STORAGE_PRICE", "0.25", &c.MaxStoragePrice}} {
+	}{{"MAX_PRICE", maxPrice, &c.MaxPrice}, {"MAX_STORAGE_PRICE", "0.25", &c.MaxStoragePrice}} {
 		if !reDecimal.MatchString(*it.dst) {
 			if err := bad("%s は数値で指定してください: %s", it.key, *it.dst); err != nil {
 				return nil, warns, err
@@ -313,7 +340,7 @@ func loadConfigMode(defDir string, getenv func(string) string, lenient bool) (cf
 		if err := bad("KATAGO_IMAGE の形式が正しくありません: %s", c.Image); err != nil {
 			return nil, warns, err
 		}
-		c.Image = "nvidia/cuda:12.8.1-cudnn-runtime-ubuntu22.04"
+		c.Image = svc.Image
 	}
 	if len(c.GPUNames) == 0 {
 		if err := bad("GPU_NAMES が空です"); err != nil {
@@ -325,23 +352,16 @@ func loadConfigMode(defDir string, getenv func(string) string, lenient bool) (cf
 	return c, warns, nil
 }
 
-// minDiskGB は、借りるディスクの最小の容量(GB)。
-// vast.ai に 4 GB で頼んだところ、8 GB が割り当てられて 8 GB 分が課金された(2026 年 12 月の実測)。
-// 見積もりと表示を実際の課金に合わせるため、これより小さい指定は切り上げる。
-const minDiskGB = 8
-
-// gpuPreset は、画面で選べる GPU の種類。
+// gpuPreset は、画面で選べる GPU の種類。料金の上限の既定値は、サービスごとに決まる(service.MaxPrices)。
 type gpuPreset struct {
-	Name     string   // 画面と設定ファイル(GPU=)での名前
-	Names    []string // vast.ai で探すときの名前
-	MaxPrice string   // 1時間あたりの料金の上限(ドル)の既定値
+	Name  string   // 画面と設定ファイル(GPU=)での名前
+	Names []string // 探すときの名前
 }
 
-// 上限は 2026 年 12 月の相場(最安〜中央値)に少し余裕を足した値。
 var gpuPresets = []gpuPreset{
-	{"RTX 3090", []string{"RTX 3090", "RTX 3090 Ti"}, "0.30"},
-	{"RTX 4090", []string{"RTX 4090"}, "0.60"},
-	{"RTX 5090", []string{"RTX 5090"}, "0.90"},
+	{"RTX 3090", []string{"RTX 3090", "RTX 3090 Ti"}},
+	{"RTX 4090", []string{"RTX 4090"}},
+	{"RTX 5090", []string{"RTX 5090"}},
 }
 
 func findGPUPreset(name string) (gpuPreset, bool) {
@@ -387,12 +407,17 @@ func (c *Config) keepGPUHint(have string) string {
 // matchesGPU は、インスタンスの GPU が、いま借りる対象にしている種類かどうか。
 // 名前が分からないときは、違うとは判断しない。
 func (c *Config) matchesGPU(name string) bool {
-	name = strings.TrimSpace(name)
-	if name == "" {
+	if strings.TrimSpace(name) == "" {
 		return true
 	}
+	return c.matchesGPUName(name)
+}
+
+// matchesGPUName は、GPU の名前が、いま借りる対象にしている名前のどれかと一致するかどうか。
+func (c *Config) matchesGPUName(name string) bool {
+	name = strings.TrimSpace(name)
 	for _, n := range c.GPUNames {
-		if strings.EqualFold(n, name) {
+		if name != "" && strings.EqualFold(n, name) {
 			return true
 		}
 	}
@@ -405,9 +430,9 @@ func plainText(b []byte) bool {
 }
 
 // safeAPIBase は、API キーを送ってよい接続先かどうか。
-// vast.ai への https か、この PC 自身(試験用)への http だけを認める
+// サービスのドメイン(host とそのサブドメイン)への https か、この PC 自身(試験用)への http だけを認める
 // (書き間違えた接続先に API キーを送らないため)。
-func safeAPIBase(base string) bool {
+func safeAPIBase(base, host string) bool {
 	u, err := url.Parse(base)
 	if err != nil || u.Host == "" || u.User != nil {
 		return false
@@ -415,7 +440,7 @@ func safeAPIBase(base string) bool {
 	h := strings.ToLower(u.Hostname())
 	switch u.Scheme {
 	case "https":
-		return h == "vast.ai" || strings.HasSuffix(h, ".vast.ai")
+		return h == host || strings.HasSuffix(h, "."+host)
 	case "http":
 		return h == "127.0.0.1" || h == "localhost" || h == "::1"
 	}
@@ -423,62 +448,59 @@ func safeAPIBase(base string) bool {
 }
 
 // errNoAPIKey は「API キーがまだ設定されていない」ことを表す。
-var errNoAPIKey = errors.New("vast.ai の API キーが設定されていません")
+var errNoAPIKey = errors.New("API キーが設定されていません")
 
-// loadAPIKey は vast.ai の API キーを読む。優先順は次のとおり。
+// loadAPIKey はサービスの API キーを読む。優先順は次のとおり(vast.ai の場合)。
 //  1. 環境変数 VAST_API_KEY
 //  2. 環境変数 VAST_API_KEY_FILE が指すファイル
 //  3. 初期設定で保存したキー(stateDir の api_key.dat)
 //  4. ホーム\.config\vastai\vast_api_key(vastai コマンドと同じ場所)
 //
+// RunPod では、それぞれ RUNPOD_API_KEY、RUNPOD_API_KEY_FILE、api_key_runpod.dat、ホーム\.config\runpod\api_key。
 // どこにも無ければ errNoAPIKey を返す。
-func loadAPIKey(stateDir string, getenv func(string) string) (string, error) {
-	if v := strings.TrimSpace(getenv("VAST_API_KEY")); v != "" {
+func loadAPIKey(svc *service, stateDir string, getenv func(string) string) (string, error) {
+	if v := strings.TrimSpace(getenv(svc.KeyEnv)); v != "" {
 		return v, nil
 	}
-	if path := getenv("VAST_API_KEY_FILE"); path != "" {
+	if path := getenv(svc.KeyFileEnv); path != "" {
 		// 値は表示しない(ファイル名の代わりにキーそのものを入れてしまう間違いがあり得る)。
-		const what = "環境変数 VAST_API_KEY_FILE が指すファイル"
+		what := "環境変数 " + svc.KeyFileEnv + " が指すファイル"
 		b, err := os.ReadFile(path)
 		if err != nil {
-			return "", fmt.Errorf("vast.ai の API キーを読めません: %s", what)
+			return "", fmt.Errorf("%s の API キーを読めません: %s", svc.Name, what)
 		}
-		return cleanKey(string(b), what)
+		return cleanKey(svc, string(b), what)
 	}
 	// 保存したキーがあるのに読めないときは、ほかの場所の(古いかもしれない)キーで代用しない。
-	store := apiKeyStorePath(stateDir)
+	store := apiKeyStorePath(svc, stateDir)
 	if b, err := os.ReadFile(store); err == nil {
 		plain, err := unprotect(b)
 		if err != nil {
-			return "", fmt.Errorf("保存した vast.ai の API キーを読めません(初期設定でもう一度入力してください): %s", store)
+			return "", fmt.Errorf("保存した %s の API キーを読めません(初期設定でもう一度入力してください): %s", svc.Name, store)
 		}
-		return cleanKey(string(plain), store)
+		return cleanKey(svc, string(plain), store)
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("保存した vast.ai の API キーを読めません: %s", store)
+		return "", fmt.Errorf("保存した %s の API キーを読めません: %s", svc.Name, store)
 	}
 	home, err := homeDir(getenv)
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(home, ".config", "vastai", "vast_api_key")
+	path := filepath.Join(append([]string{home}, svc.KeyFile...)...)
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		return "", errNoAPIKey
+		return "", fmt.Errorf("%s の %w", svc.Name, errNoAPIKey)
 	}
-	return readKeyFile(path)
-}
-
-func readKeyFile(path string) (string, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return "", fmt.Errorf("vast.ai の API キーを読めません: %s", path)
+		return "", fmt.Errorf("%s の API キーを読めません: %s", svc.Name, path)
 	}
-	return cleanKey(string(b), path)
+	return cleanKey(svc, string(b), path)
 }
 
-func cleanKey(raw, path string) (string, error) {
+func cleanKey(svc *service, raw, path string) (string, error) {
 	key := strings.TrimSpace(strings.TrimPrefix(raw, "\ufeff"))
 	if !validKey(key) {
-		return "", fmt.Errorf("vast.ai の API キーのファイルの中身が正しくありません: %s", path)
+		return "", fmt.Errorf("%s の API キーのファイルの中身が正しくありません: %s", svc.Name, path)
 	}
 	return key, nil
 }
@@ -497,7 +519,7 @@ func validKey(key string) bool {
 }
 
 // saveAPIKey は API キーを stateDir に保存する(Windows ではユーザーごとに暗号化する)。
-func saveAPIKey(stateDir, key string) error {
+func saveAPIKey(svc *service, stateDir, key string) error {
 	if !validKey(key) {
 		return errors.New("API キーの形が正しくありません")
 	}
@@ -508,7 +530,7 @@ func saveAPIKey(stateDir, key string) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(apiKeyStorePath(stateDir), enc, 0o600)
+	return writeFileAtomic(apiKeyStorePath(svc, stateDir), enc, 0o600)
 }
 
 // writeFileAtomic は一時ファイルに書いてから置き換える(書きかけのファイルを残さない)。

@@ -5,8 +5,10 @@
 //
 //	guidrive list
 //	guidrive tree  <窓>
+//	guidrive tips  <窓>
 //	guidrive shot  <窓> <出力.png>
 //	guidrive click <窓> <ボタンの文字>
+//	guidrive combo <窓> <項目の番号> [何番目の選択欄]
 //	guidrive settext <窓> <部品の種類> <何番目> <文字の入ったファイル>
 //	guidrive gettext <窓> <部品の種類> <何番目>
 //	guidrive redraw <窓>
@@ -202,6 +204,20 @@ func main() {
 				fmt.Printf("0x%x pid=%d class=%s title=%q\n", h, pid, c, text(h))
 			}
 		}
+	case "tips":
+		// <窓> と同じプログラムが持つ、ボタンの名前を出す部品(見えていないものを含む)と、登録の数を出す。
+		var want uint32
+		pGetWindowPID.Call(must(a[1]), uintptr(unsafe.Pointer(&want)))
+		cb := syscall.NewCallback(func(h, _ uintptr) uintptr {
+			var pid uint32
+			pGetWindowPID.Call(h, uintptr(unsafe.Pointer(&pid)))
+			if pid == want && className(h) == "tooltips_class32" {
+				n, _, _ := pSendMessage.Call(h, 0x040D, 0, 0) // TTM_GETTOOLCOUNT
+				fmt.Printf("0x%x tools=%d\n", h, n)
+			}
+			return 1
+		})
+		pEnumWindows.Call(cb, 0)
 	case "tree":
 		h := must(a[1])
 		fmt.Printf("0x%x class=%s title=%q\n", h, className(h), text(h))
@@ -234,11 +250,19 @@ func main() {
 		fmt.Println("button not found:", a[2])
 		os.Exit(1)
 	case "combo":
-		// combo <窓> <番号>: 選択欄の項目を選び、利用者が選んだときと同じ合図を親に送る
+		// combo <窓> <番号> [何番目の選択欄]: 選択欄の項目を選び、利用者が選んだときと同じ合図を親に送る
 		h := must(a[1])
 		idx, _ := strconv.Atoi(a[2])
+		skip := 0
+		if len(a) > 3 {
+			skip, _ = strconv.Atoi(a[3])
+		}
 		for _, c := range children(h) {
 			if strings.EqualFold(className(c), "ComboBox") {
+				if skip > 0 {
+					skip--
+					continue
+				}
 				id, _, _ := pGetDlgCtrlID.Call(c)
 				pSendMessage.Call(c, 0x014E, uintptr(idx), 0) // CB_SETCURSEL
 				pSendMessage.Call(h, 0x0111, id|(1<<16), c)   // WM_COMMAND, CBN_SELCHANGE

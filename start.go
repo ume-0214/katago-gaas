@@ -25,9 +25,16 @@ var remoteSetupScript string
 //go:embed remote/remote_onstart.sh
 var remoteOnstartScript string
 
-// renderOnstart はウォッチドッグを組み込んだ onstart スクリプトを作る。
+//go:embed remote/remote_boot_runpod.sh
+var remoteBootRunPodScript string
+
+// renderOnstart は、インスタンスが起動するたびに実行させるスクリプト(ウォッチドッグを組み込んだもの)を作る。
 func renderOnstart(cfg *Config) string {
-	s := strings.ReplaceAll(remoteOnstartScript, "@IDLE_LIMIT_MIN@", strconv.Itoa(cfg.IdleLimitMin))
+	s := remoteOnstartScript
+	if cfg.svc() == svcRunPod {
+		s = remoteBootRunPodScript
+	}
+	s = strings.ReplaceAll(s, "@IDLE_LIMIT_MIN@", strconv.Itoa(cfg.IdleLimitMin))
 	return strings.ReplaceAll(s, "@MAX_HOURS@", strconv.Itoa(cfg.MaxHours))
 }
 
@@ -36,10 +43,10 @@ var rePlaceholder = regexp.MustCompile(`@[A-Z][A-Z0-9_]*@`)
 
 // rankOffers は避けるマシンを除き、月額の見込みが安い順に最大 max 件を返す。
 // 月額の見込み = GPU 料金 × 想定利用時間 + ディスク料金(停止中も掛かる)
-func rankOffers(offers []Offer, bad map[int64]bool, cfg *Config, max int) []Offer {
+func rankOffers(offers []Offer, bad map[string]bool, cfg *Config, max int) []Offer {
 	var good []Offer
 	for _, o := range offers {
-		if !bad[o.MachineID] {
+		if o.MachineID == "" || !bad[o.MachineID] {
 			good = append(good, o)
 		}
 	}
@@ -60,7 +67,7 @@ type starter struct {
 	parent     context.Context // 中断(Ctrl+C など)だけで取り消される
 	cancelMark string          // 開始時の「中止の合図」の印
 
-	ownID         int64  // この実行で動かし始めたインスタンス。準備が終わるまでは終了時に後始末する
+	ownID         string // この実行で動かし始めたインスタンス(無ければ空)。準備が終わるまでは終了時に後始末する
 	ownKind       string // "new"(新しく借りた → 破棄する) / "resumed"(再開した → 停止する)
 	createPending bool   // 借りる要求を出したが、結果をまだ確かめていない
 	ready         bool
@@ -68,9 +75,9 @@ type starter struct {
 }
 
 // start は GPU で KataGo を使える状態にする。
-//   - 停止中のインスタンスがあれば再開する(1分ほど)。
+//   - 停止中のインスタンスがあれば再開する。
 //   - 動いているインスタンスがあればそれを使う。
-//   - 無ければ新しく借りる(1〜7分)。
+//   - 無ければ新しく借りる。
 //
 // 途中で失敗・中断したときは、この実行で再開したものは停止し、新しく借りたものは破棄してから戻る。
 // 戻り値は終了コード(0 = 準備完了)。
@@ -133,6 +140,8 @@ func (s *starter) snooze(d time.Duration) bool { return sleepCtx(s.ctx, s.cfg.wa
 
 func (s *starter) run() int {
 	cfg := s.cfg
+	svc := cfg.svc()
+	consoleURL := cfg.consoleURL()
 	bg := context.Background()
 
 	// --- すでにあるインスタンスを使う ---
@@ -152,7 +161,7 @@ func (s *starter) run() int {
 	if len(mine) > 1 {
 		s.say("label=%s のインスタンスが複数あります。「破棄」を実行してからやり直してください:", cfg.Label)
 		for _, i := range mine {
-			s.say("  %d %s %s", i.ID, i.actual(), i.intended())
+			s.say("  %s %s %s", i.ID, i.actual(), i.intended())
 		}
 		return 1
 	}
@@ -161,7 +170,7 @@ func (s *starter) run() int {
 		exists := true
 		// 停止の途中なら、止まりきるまで待つ(最大 90 秒)
 		if cur.IntendedStatus == "stopped" && cur.ActualStatus != "exited" {
-			s.say("インスタンス %d が停止の途中なので、止まるのを待ちます", cur.ID)
+			s.say("インスタンス %s が停止の途中なので、止まるのを待ちます", cur.ID)
 			deadline := time.Now().Add(cfg.wait(90 * time.Second))
 			for time.Now().Before(deadline) {
 				if s.cancelled() {
@@ -189,11 +198,11 @@ func (s *starter) run() int {
 		if exists && !cfg.matchesGPU(cur.GPUName) {
 			// 選んでいる GPU と違う種類のインスタンスが残っている。黙って再開も破棄もせず、尋ねてから借り直す。
 			id, want := cur.ID, cfg.gpuLabel()
-			s.say("いまあるインスタンス %d の GPU は %s です(選んでいる GPU: %s)", id, cur.GPUName, want)
+			s.say("いまあるインスタンス %s の GPU は %s です(選んでいる GPU: %s)", id, cur.GPUName, want)
 			if s.confirmSwitch == nil || !s.confirmSwitch(cur.GPUName, want) {
 				s.say("何も変更していません。GPU を切り替えるには、「破棄」を実行してから、もう一度起動してください。%s", cfg.keepGPUHint(cur.GPUName))
 				if cur.IntendedStatus != "stopped" {
-					s.say("【注意】インスタンス %d は動いたままで、GPU の課金が続いています。使わないときは「停止」を実行してください", id)
+					s.say("【注意】インスタンス %s は動いたままで、GPU の課金が続いています。使わないときは「停止」を実行してください", id)
 				}
 				return rcDeclined
 			}
@@ -217,7 +226,7 @@ func (s *starter) run() int {
 				s.say("確認の間にインスタンスの状態が変わりました。何も変更していません。状態を確かめてから、もう一度始めてください")
 				return rcDeclined
 			}
-			s.say("インスタンス %d を破棄して、%s を新しく借ります", id, want)
+			s.say("インスタンス %s を破棄して、%s を新しく借ります", id, want)
 			if !s.destroyVerified(bg, id) {
 				s.say("【警告】破棄を確認できませんでした。確認してください: %s", consoleURL)
 				return 1
@@ -239,23 +248,31 @@ func (s *starter) run() int {
 			switch {
 			case cur.stopped():
 				// 停止中 → 再開する
-				s.say("停止中のインスタンス %d を再開します(30 秒〜1分ほどかかります)", id)
+				s.say("停止中のインスタンス %s を再開します(%sかかります)", id, svc.ResumeHint)
 				if s.cancelled() {
 					return s.cancelRC()
 				}
 				s.ownID, s.ownKind = id, "resumed"
-				s.activeID.Store(id)
-				_ = s.api.SetState(s.ctx, 120*time.Second, id, "running")
-				if s.prepare(id, cfg.ResumeTimeoutSec, false) && !s.cancelled() {
+				s.setActive(id)
+				// 起動をはっきり断られたとき(GPU が他の利用者に使われているとき)は、待たずに借り直す。
+				// それ以外の失敗は、要求が通っていることがあるので、起動するかどうかを待って確かめる。
+				startErr := s.api.SetState(s.ctx, 120*time.Second, id, "running")
+				if errors.Is(startErr, errNoFunds) {
+					// 借り直しても同じ理由で断られるので、破棄しない(終了時の後始末で、止まっていることを確かめる)。
+					s.say("残高が足りないため、再開できませんでした。チャージしてから、もう一度起動してください: %s", svc.BillingURL)
+					return 1
+				}
+				refused := errors.Is(startErr, errStartRefused)
+				if !refused && s.prepare(id, cfg.ResumeTimeoutSec, false) && !s.cancelled() {
 					s.ready = true
-					s.say("準備完了(再開): インスタンス %d", id)
+					s.say("準備完了(再開): インスタンス %s", id)
 					s.say("GPU を使わない状態が続くと自動で停止します(時間の設定は、このインスタンスを借りたときの値のまま)")
 					return 0
 				}
 				if s.cancelled() {
 					return s.cancelRC() // 後始末で停止する
 				}
-				if s.failKind == "local" {
+				if !refused && s.failKind == "local" {
 					s.say("手元の問題のため中止します")
 					return 1
 				}
@@ -265,14 +282,14 @@ func (s *starter) run() int {
 					s.say("【警告】破棄を確認できませんでした。確認してください: %s", consoleURL)
 					return 1
 				}
-				s.ownID, s.ownKind = 0, ""
+				s.ownID, s.ownKind = "", ""
 			case cur.IntendedStatus != "stopped" && (cur.ActualStatus == "running" || cur.ActualStatus == "loading" || cur.ActualStatus == "created"):
 				// 動いている → そのまま使う
-				s.say("動作中のインスタンス %d (%s) を使います", id, cur.actual())
-				s.activeID.Store(id)
+				s.say("動作中のインスタンス %s (%s) を使います", id, cur.actual())
+				s.setActive(id)
 				if s.prepare(id, cfg.BootTimeoutSec, false) && !s.cancelled() {
 					s.ready = true
-					s.say("準備完了: インスタンス %d", id)
+					s.say("準備完了: インスタンス %s", id)
 					return 0
 				}
 				if s.cancelled() {
@@ -282,7 +299,7 @@ func (s *starter) run() int {
 				return 1
 			default:
 				// 使えない状態で残っている → 破棄して借り直す
-				s.say("使えない状態のインスタンス %d (%s) が残っているので破棄します", id, cur.actual())
+				s.say("使えない状態のインスタンス %s (%s) が残っているので破棄します", id, cur.actual())
 				if !s.destroyVerified(bg, id) {
 					s.say("【警告】破棄を確認できませんでした。確認してください: %s", consoleURL)
 					return 1
@@ -306,7 +323,11 @@ func (s *starter) run() int {
 		s.say("避けるマシンの記録を読めません: %s", cfg.badMachinesPath())
 		return 1
 	}
-	s.say("GPU を探しています(上限: GPU $%s/時、ディスク $%s/GB・月)", cfg.MaxPrice, cfg.MaxStoragePrice)
+	if svc.StorageCap {
+		s.say("GPU を探しています(上限: GPU $%s/時、ディスク $%s/GB・月)", cfg.MaxPrice, cfg.MaxStoragePrice)
+	} else {
+		s.say("GPU を探しています(上限: GPU $%s/時)", cfg.MaxPrice)
+	}
 	offers, err := s.api.SearchOffers(s.ctx, 120*time.Second)
 	if err != nil {
 		if s.ctx.Err() != nil {
@@ -317,7 +338,10 @@ func (s *starter) run() int {
 	}
 	cands := rankOffers(offers, bad, cfg, 3)
 	if len(cands) == 0 {
-		s.say("条件に合う GPU が見つかりませんでした。MAX_PRICE か MAX_STORAGE_PRICE を上げて試してください")
+		if ex, ok := s.api.(offerExplainer); ok && ex.whyNoOffers() != "" {
+			s.say("%s", ex.whyNoOffers())
+		}
+		s.say("条件に合う GPU が見つかりませんでした。%s", svc.NoOfferHint)
 		return 1
 	}
 	onstart := renderOnstart(cfg)
@@ -349,6 +373,9 @@ func (s *starter) run() int {
 			s.createPending = false
 			s.clearPending()
 			_ = os.WriteFile(cfg.createLogPath(), []byte(raw+"\n"), 0o600)
+			if svc.ShowRefusal {
+				s.say("  応答: %s", truncate(raw, 200))
+			}
 			s.say("借りられませんでした。次の候補を試します")
 			continue
 		case createUnknown:
@@ -368,7 +395,7 @@ func (s *starter) run() int {
 				}
 			}
 			// 見つからなくても、後から現れるかもしれないので次は借りない(終了時にもう一度確かめる)
-			if s.ownID == 0 {
+			if s.ownID == "" {
 				if s.parent.Err() != nil {
 					return s.cancelRC()
 				}
@@ -380,12 +407,12 @@ func (s *starter) run() int {
 		}
 		s.createPending = false
 		s.clearPending() // どのインスタンスか分かったので、以後は ID で後始末できる
-		s.activeID.Store(s.ownID)
+		s.setActive(s.ownID)
 		_ = os.WriteFile(cfg.KnownHosts, nil, 0o600) // 新しいインスタンスなので、ホスト鍵の記録を作り直す
-		s.say("インスタンス %d の起動を待っています(1〜7分かかります)", s.ownID)
+		s.say("インスタンス %s の起動を待っています(%sかかります)", s.ownID, svc.BootHint)
 		if s.prepare(s.ownID, cfg.BootTimeoutSec, true) && !s.cancelled() {
 			s.ready = true
-			s.say("準備完了: %s  $%.3f/時  (インスタンス %d)", o.GPUName, o.DphTotal, s.ownID)
+			s.say("準備完了: %s  $%.3f/時  (インスタンス %s)", o.GPUName, o.DphTotal, s.ownID)
 			s.say("GPU が %d 分使われないか、起動から %d 時間経つと自動で停止します", cfg.IdleLimitMin, cfg.MaxHours)
 			return 0
 		}
@@ -401,10 +428,10 @@ func (s *starter) run() int {
 			s.say("避けるマシンの記録に書き込めませんでした: %s", cfg.badMachinesPath())
 		}
 		if !s.destroyVerified(bg, s.ownID) {
-			s.say("【警告】インスタンス %d の破棄を確認できませんでした。確認してください: %s", s.ownID, consoleURL)
+			s.say("【警告】インスタンス %s の破棄を確認できませんでした。確認してください: %s", s.ownID, consoleURL)
 			return 1 // 残っているかもしれないので、次は借りない
 		}
-		s.ownID, s.ownKind = 0, ""
+		s.ownID, s.ownKind = "", ""
 	}
 
 	s.say("どの候補でも準備できませんでした")
@@ -417,9 +444,10 @@ func (s *starter) cleanup() {
 		return
 	}
 	bg := context.Background()
+	consoleURL := s.cfg.consoleURL()
 	switch {
-	case s.ownID != 0 && s.ownKind == "resumed":
-		s.say("準備が完了しなかったので、再開したインスタンス %d を停止します", s.ownID)
+	case s.ownID != "" && s.ownKind == "resumed":
+		s.say("準備が完了しなかったので、再開したインスタンス %s を停止します", s.ownID)
 		if s.stopVerified(bg, s.ownID) {
 			s.say("停止を確認しました")
 		} else if s.destroyVerified(bg, s.ownID) {
@@ -427,8 +455,8 @@ func (s *starter) cleanup() {
 		} else {
 			s.say("【警告】停止も破棄も確認できませんでした。必ず確認してください: %s", consoleURL)
 		}
-	case s.ownID != 0:
-		s.say("準備が完了しなかったので、借りたインスタンス %d を破棄します", s.ownID)
+	case s.ownID != "":
+		s.say("準備が完了しなかったので、借りたインスタンス %s を破棄します", s.ownID)
 		if s.destroyVerified(bg, s.ownID) {
 			s.say("破棄を確認しました")
 		} else {
@@ -462,7 +490,7 @@ var reHost = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$`)
 
 // waitRunning はインスタンスが running になり SSH のポートが割り当たるまで、最大 limit 待つ。
 // 30 秒ごとに経過を表示する。
-func (s *starter) waitRunning(id int64, limit time.Duration) (host string, port int, ok bool) {
+func (s *starter) waitRunning(id string, limit time.Duration) (host string, port int, ok bool) {
 	begin := time.Now()
 	step := s.cfg.wait(30 * time.Second)
 	shown := 0
@@ -517,10 +545,23 @@ func sshPathArg(p string) string {
 	return p
 }
 
-func (s *starter) writeSSHConf(host string, port int) error {
+// reAliasID は、ホスト鍵の記録の名前に使える ID の形。
+var reAliasID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// writeSSHConf は、インスタンス id に host:port でつなぐ SSH の設定を書く。
+func (s *starter) writeSSHConf(id, host string, port int) error {
 	cfg := s.cfg
 	if err := os.MkdirAll(filepath.Dir(cfg.SSHConf), 0o700); err != nil {
 		return err
+	}
+	// 再開のたびに接続先が変わるサービスでは、ホスト鍵を接続先ではなくインスタンスの ID で覚える
+	// (接続先が変わっても同じ鍵であることを確かめられ、別のインスタンスに割り当て直された接続先にはつながらない)。
+	alias := ""
+	if cfg.svc().HostKeyAlias {
+		if !reAliasID.MatchString(id) {
+			return fmt.Errorf("インスタンスの ID が正しくありません: %s", id)
+		}
+		alias = "  HostKeyAlias katago-gaas-" + id + "\n"
 	}
 	text := fmt.Sprintf(`# katago-gaas が毎回書き換える。手で編集しない。
 Host katago-gaas
@@ -532,10 +573,10 @@ Host katago-gaas
   BatchMode yes
   StrictHostKeyChecking accept-new
   UserKnownHostsFile %s
-  ServerAliveInterval 30
+%s  ServerAliveInterval 30
   ServerAliveCountMax 4
   LogLevel ERROR
-`, host, port, sshPathArg(cfg.KeyFile), sshPathArg(cfg.KnownHosts))
+`, host, port, sshPathArg(cfg.KeyFile), sshPathArg(cfg.KnownHosts), alias)
 	tmp := cfg.SSHConf + ".tmp"
 	if err := os.WriteFile(tmp, []byte(text), 0o600); err != nil {
 		return err
@@ -565,7 +606,32 @@ func (a *App) ssh(ctx context.Context, timeout time.Duration, stdin io.Reader, s
 	return cmd.Run()
 }
 
-func (s *starter) waitSSH() bool {
+// addr は SSH の接続先。
+type addr struct {
+	host string
+	port int
+}
+
+// followAddr は、SSH でつながらなかったときに接続先を確かめ直し、変わっていたら SSH の設定を書き直す。
+// 再開のたびに接続先が変わるサービスでは、再開した直後の少しの間、API が前回の接続先を返すことがある。
+func (s *starter) followAddr(id string, cur *addr) {
+	if !s.cfg.svc().AddrChanges {
+		return
+	}
+	inst, err := s.api.ShowInstance(s.ctx, 20*time.Second, id)
+	if err != nil || inst == nil || inst.ActualStatus != "running" {
+		return
+	}
+	h, p := strings.TrimSpace(inst.PublicIP), inst.sshPort()
+	if p <= 0 || !reHost.MatchString(h) || (h == cur.host && p == cur.port) {
+		return
+	}
+	if s.writeSSHConf(id, h, p) == nil {
+		cur.host, cur.port = h, p
+	}
+}
+
+func (s *starter) waitSSH(id string, cur *addr) bool {
 	deadline := time.Now().Add(s.cfg.wait(180 * time.Second))
 	for time.Now().Before(deadline) {
 		if s.cancelled() {
@@ -575,6 +641,7 @@ func (s *starter) waitSSH() bool {
 			return true
 		}
 		s.snooze(3 * time.Second)
+		s.followAddr(id, cur)
 	}
 	return false
 }
@@ -631,7 +698,7 @@ func setupStamp() string {
 //   - watchdog: ウォッチドッグが動いている
 //
 // つながるまで最大 180 秒待つ。
-func (s *starter) quickCheck() (up, verified, watchdog bool) {
+func (s *starter) quickCheck(id string, cur *addr) (up, verified, watchdog bool) {
 	cmd := fmt.Sprintf("echo KV_UP; if [ \"x$(cat %s 2>/dev/null)\" = x%s ] && [ -x /root/katago/gtp.sh ] && [ -s /root/katago/model.bin.gz ]; then echo KV_VERIFIED; fi; if %s; then echo KV_WATCHDOG; fi; exit 0",
 		verifiedMark, setupStamp(), watchdogCheck)
 	deadline := time.Now().Add(s.cfg.wait(180 * time.Second))
@@ -652,6 +719,7 @@ func (s *starter) quickCheck() (up, verified, watchdog bool) {
 			}
 		}
 		s.snooze(2 * time.Second)
+		s.followAddr(id, cur)
 	}
 	return false, false, false
 }
@@ -665,25 +733,26 @@ func (s *starter) markVerified() {
 // fresh は新しく借りた直後かどうか。再開した(または動いている)インスタンスでは、以前に準備と
 // 動作確認が済んでいれば、接続とウォッチドッグだけを確かめてすぐ使う(準備と KataGo の試運転を省く)。
 // 失敗の種類を failKind に入れる。
-func (s *starter) prepare(id int64, limitSec int, fresh bool) bool {
+func (s *starter) prepare(id string, limitSec int, fresh bool) bool {
 	s.failKind = "machine"
 	host, port, ok := s.waitRunning(id, s.cfg.wait(time.Duration(limitSec)*time.Second))
 	if !ok {
 		s.say("起動を確認できませんでした")
 		return false
 	}
-	if err := s.writeSSHConf(host, port); err != nil {
+	if err := s.writeSSHConf(id, host, port); err != nil {
 		s.failKind = "local"
 		s.say("SSH 設定を書き込めませんでした: %s", s.cfg.SSHConf)
 		return false
 	}
+	cur := &addr{host, port}
 	if fresh {
-		if !s.waitSSH() {
+		if !s.waitSSH(id, cur) {
 			s.say("SSH で接続できませんでした")
 			return false
 		}
 	} else {
-		up, verified, watchdog := s.quickCheck()
+		up, verified, watchdog := s.quickCheck(id, cur)
 		if !up {
 			s.say("SSH で接続できませんでした")
 			return false

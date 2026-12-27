@@ -8,21 +8,38 @@
 %LOCALAPPDATA%\katago-gaas
 ```
 
+両方のサービスで共通のファイルです。
+
 | ファイル名 | 内容 |
 |---|---|
-| `katago-gaas.ini` | 設定 |
-| `api_key.dat` | Windows の機能で暗号化した API キー |
+| `katago-gaas.ini` | サービスや GPU の選択などの設定 |
 | `katago-gaas.log` | 処理の記録 |
 | `katago-gaas.log.old` | 1 世代前の記録 |
-| `bad_machines.txt` | 準備に失敗し、しばらく候補から外すマシンの記録 |
-| `pending_create.txt` | 結果を確認できていない、GPU を借りる要求の記録 |
 | `last_create_error.log` | GPU を借りる要求が失敗したときなどの応答の記録 |
-| `ssh_key_registered.txt` | SSH の公開鍵を登録したことを示す記録 |
 | `.start.lock` | GPU の起動処理の二重実行を防ぐファイル |
 | `.session.lock` | 解析の二重実行を防ぐファイル |
 | `.cancel` | 起動処理に中止を知らせるファイル |
 
+サービスごとに分けているファイルです。
+
+| 内容 | vast.ai | RunPod |
+|---|---|---|
+| Windows の機能で暗号化した API キー | `api_key.dat` | `api_key_runpod.dat` |
+| 結果を確認できていない、GPU を借りる要求の記録 | `pending_create.txt` | `pending_create_runpod.txt` |
+| 準備に失敗し、しばらく候補から外すマシンの記録 | `bad_machines.txt` | 作りません。 |
+| SSH の公開鍵をアカウントに登録したことを示す記録 | `ssh_key_registered.txt` | 作りません。 |
+
+RunPod では貸し出し元のマシンを選べないため、準備に失敗したマシンの記録を残しません。
+
 ログは、開くときに 1 MiB を超えていれば、1 世代分を残して新しいファイルに切り替えます。
+
+初期設定で保存した API キーがない場合は、次のファイルも探します。
+
+| vast.ai | RunPod |
+|---|---|
+| `%USERPROFILE%\.config\vastai\vast_api_key` | `%USERPROFILE%\.config\runpod\api_key` |
+
+API キーを探す順序は[環境変数による設定](cli.md#環境変数による設定)をご覧ください。
 
 ## SSH のファイル
 
@@ -32,41 +49,84 @@
 %USERPROFILE%\.ssh
 ```
 
+両方のサービスで共通のファイルです。
+
 | ファイル名 | 内容 |
 |---|---|
 | `vast_ed25519` | SSH の秘密鍵 |
 | `vast_ed25519.pub` | SSH の公開鍵 |
 | `katago_gaas.conf` | 借りたマシンへの接続設定。起動のたびに書き換えます。 |
-| `known_hosts_katago_gaas` | SSH の接続先を確認するための記録 |
+
+SSH の接続先を確認するためのホスト鍵の記録は、サービスごとに分けます。
+
+| vast.ai | RunPod |
+|---|---|
+| `known_hosts_katago_gaas` | `known_hosts_katago_gaas_runpod` |
+
+新しくインスタンスを借りると、そのサービスのホスト鍵の記録を作り直します。
+
+RunPod では、再開のたびに接続先の IP アドレスやポートが変わるため、インスタンスの ID を使ってホスト鍵を記録します。
 
 ## LizzieYzy のフォルダ
 
 | ファイル名 | 内容 |
 |---|---|
-| `config.txt` | LizzieYzy の設定。エンジン「KataGo (vast.ai)」を登録します。 |
+| `config.txt` | LizzieYzy の設定。エンジン「KataGo (katago-gaas)」を登録します。 |
 | `config.txt.katago-gaas.bak` | 登録前の設定の控え。元の設定ファイルがある場合に 1 度だけ作ります。 |
+
+両方のサービスで同じエンジンを使います。
+
+以前の名前「KataGo (vast.ai)」で登録済みの場合は、次に「起動」を押したときに名前だけが変わります。
 
 ## 外部への通信
 
-既定の設定で、手元の PC の katago-gaas が外部と通信するのは次の 2 つです。
+既定の設定で、手元の PC の katago-gaas は次の通信を行います。
 
-- vast.ai の API との暗号化された通信（HTTPS）
-- 借りたインスタンスへの SSH 接続
+| 通信先 | vast.ai | RunPod |
+|---|---|---|
+| サービスの API（HTTPS） | `https://console.vast.ai/api` | `https://api.runpod.io` |
+| 借りたインスタンス（SSH） | インスタンスに割り当てられた接続先 | インスタンスに割り当てられた接続先 |
 
-API キーは vast.ai の API にだけ送ります。利用状況の送信は行いません。
+API キーは、それぞれのサービスの API に送ります。利用状況の送信は行いません。
 
-借りたインスタンスの中では、KataGo の配布物を GitHub から、モデルを katagotraining.org から取得します。ウォッチドッグも、自動停止のために vast.ai の API を使います。
+もう一方のサービスの API キーが設定されている場合は、ウィンドウで状態を確認するときと、コマンドの終わりに、そちらのインスタンス一覧も取得します。
+
+借りたインスタンスの中では、次の通信を行います。
+
+| 用途 | 通信先 |
+|---|---|
+| KataGo 本体の取得 | `github.com` |
+| モデルの選択 | `katagotraining.org` |
+| モデルの取得 | `media.katagotraining.org` |
+
+ウォッチドッグは、自動停止と破棄のために、借りたサービスの API を使います。
+
+| 項目 | vast.ai | RunPod |
+|---|---|---|
+| ウォッチドッグの通信先 | `https://console.vast.ai/api/v0/instances/` 以下 | `https://api.runpod.io/v2/pods/` 以下 |
+| 使うキー | インスタンス側の `CONTAINER_API_KEY` | インスタンス側の `RUNPOD_API_KEY` |
+
+手元の PC に保存したアカウントの API キーを、ウォッチドッグに渡す必要はありません。
 
 ## 使うのをやめるとき
 
-**exe や設定ファイルを削除するだけでは、vast.ai の課金は止まりません。先にインスタンスを破棄してください。**
+**exe や設定ファイルを削除するだけでは、課金は止まりません。先にインスタンスを破棄してください。**
 
-1. 解析を終えて、katago-gaas のウィンドウで「破棄」を押します。
-2. 「vast.ai の管理画面」を開き、KataGo 用のインスタンスが残っていないことを確認します。
-3. katago-gaas を閉じます。
-4. LizzieYzy のエンジンの一覧から「KataGo (vast.ai)」を削除します。
-5. `katago-gaas.exe` と `%LOCALAPPDATA%\katago-gaas` フォルダを削除します。
-6. `%USERPROFILE%\.ssh` にある上記 4 ファイルのうち、ほかで使っていないものを削除します。
-7. vast.ai のアカウントに登録した API キーと SSH の公開鍵も、ほかで使っていなければ削除します。
+1. 解析を終えて、katago-gaas の「サービス:」で使ったサービスを選びます。
+2. 「破棄」を押し、破棄の確認が終わるまで待ちます。
+3. 「vast.ai の管理画面」または「RunPod の管理画面」を開き、KataGo 用のインスタンスが残っていないことを確認します。
+4. 両方のサービスを使った場合は、もう一方でも同じ操作をします。
+5. katago-gaas と LizzieYzy を閉じます。
+6. LizzieYzy のエンジンの一覧から「KataGo (katago-gaas)」を削除します。以前の名前のままの場合は「KataGo (vast.ai)」を削除します。
+7. `katago-gaas.exe` と `%LOCALAPPDATA%\katago-gaas` フォルダを削除します。
+8. `%USERPROFILE%\.ssh` にある上記のファイルのうち、ほかで使っていないものを削除します。
+9. サービスのアカウントに登録したキーのうち、ほかで使っていないものを削除します。
+
+| 削除するキー | vast.ai | RunPod |
+|---|---|---|
+| API キー | [Keys ページ](https://cloud.vast.ai/manage-keys/)で削除します。 | [Settings](https://console.runpod.io/user/settings) の API Keys で削除します。 |
+| SSH の公開鍵 | アカウントに登録した公開鍵を削除します。 | katago-gaas はアカウントに登録しないため、削除する必要はありません。 |
+
+環境変数や別のファイルで API キーを指定した場合は、ほかで使っていなければ、その指定やファイルも削除してください。
 
 LizzieYzy の設定を登録前の状態に戻したい場合は、LizzieYzy を閉じてから `config.txt.katago-gaas.bak` を使って復元できます。ただし、控えを作った後に変更したほかの設定も元に戻ります。

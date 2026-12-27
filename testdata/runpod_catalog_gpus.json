@@ -1,0 +1,280 @@
+{
+  "gpus": [
+    {
+      "availability": "NONE",
+      "community": true,
+      "cudaVersions": [
+        {
+          "available": false,
+          "version": "12.4"
+        },
+        {
+          "available": false,
+          "version": "12.7"
+        },
+        {
+          "available": false,
+          "version": "12.8"
+        },
+        {
+          "available": false,
+          "version": "12.9"
+        },
+        {
+          "available": false,
+          "version": "13.0"
+        },
+        {
+          "available": false,
+          "version": "13.2"
+        },
+        {
+          "available": false,
+          "version": "13.5"
+        }
+      ],
+      "id": "NVIDIA GeForce RTX 3090",
+      "manufacturer": "NVIDIA",
+      "maxCount": {
+        "community": 8,
+        "secure": 8
+      },
+      "memory": 24,
+      "name": "RTX 3090",
+      "pool": "AMPERE_24",
+      "price": {
+        "community": 0.22,
+        "secure": 0.5,
+        "serverless": 0.75
+      },
+      "secure": true
+    },
+    {
+      "availability": "NONE",
+      "community": true,
+      "cudaVersions": [
+        {
+          "available": false,
+          "version": "12.9"
+        },
+        {
+          "available": false,
+          "version": "13.0"
+        }
+      ],
+      "id": "NVIDIA GeForce RTX 3090 Ti",
+      "manufacturer": "NVIDIA",
+      "maxCount": {
+        "community": 4,
+        "secure": 0
+      },
+      "memory": 24,
+      "name": "RTX 3090 Ti",
+      "pool": null,
+      "price": {
+        "community": 0.27,
+        "secure": 0.46
+      },
+      "secure": false
+    },
+    {
+      "availability": "HIGH",
+      "community": true,
+      "cudaVersions": [
+        {
+          "available": false,
+          "version": "12.2"
+        },
+        {
+          "available": false,
+          "version": "12.4"
+        },
+        {
+          "available": false,
+          "version": "12.6"
+        },
+        {
+          "available": false,
+          "version": "12.8"
+        },
+        {
+          "available": false,
+          "version": "12.9"
+        },
+        {
+          "available": false,
+          "version": "13.0"
+        },
+        {
+          "available": true,
+          "version": "13.2"
+        },
+        {
+          "available": false,
+          "version": "13.4"
+        },
+        {
+          "available": false,
+          "version": "13.5"
+        }
+      ],
+      "dataCenters": [
+        {
+          "availability": "MEDIUM",
+          "id": "EU-RO-1",
+          "name": "EU-RO-1"
+        },
+        {
+          "availability": "LOW",
+          "id": "EUR-IS-2",
+          "name": "EUR-IS-2"
+        },
+        {
+          "availability": "LOW",
+          "id": "EUR-NO-1",
+          "name": "EUR-NO-1"
+        },
+        {
+          "availability": "LOW",
+          "id": "US-IL-1",
+          "name": "US-IL-1"
+        }
+      ],
+      "id": "NVIDIA GeForce RTX 4090",
+      "manufacturer": "NVIDIA",
+      "maxCount": {
+        "community": 8,
+        "secure": 8
+      },
+      "memory": 24,
+      "minRam": 41,
+      "minVcpuCount": 6,
+      "name": "RTX 4090",
+      "pool": "ADA_24",
+      "price": {
+        "community": 0.34,
+        "secure": 0.89,
+        "serverless": 1.34
+      },
+      "secure": true
+    },
+    {
+      "availability": "LOW",
+      "community": true,
+      "cudaVersions": [
+        {
+          "available": false,
+          "version": "12.8"
+        },
+        {
+          "available": false,
+          "version": "12.9"
+        },
+        {
+          "available": false,
+          "version": "13.0"
+        },
+        {
+          "available": false,
+          "version": "13.1"
+        },
+        {
+          "available": true,
+          "version": "13.2"
+        },
+        {
+          "available": false,
+          "version": "13.4"
+        },
+        {
+          "available": false,
+          "version": "13.5"
+        }
+      ],
+      "dataCenters": [
+        {
+          "availability": "LOW",
+          "id": "EU-RO-1",
+          "name": "EU-RO-1"
+        },
+        {
+          "availability": "LOW",
+          "id": "EUR-IS-1",
+          "name": "EUR-IS-1"
+        },
+        {
+          "availability": "LOW",
+          "id": "EUR-NO-1",
+          "name": "EUR-NO-1"
+        }
+      ],
+      "id": "NVIDIA GeForce RTX 5090",
+      "manufacturer": "NVIDIA",
+      "maxCount": {
+        "community": 8,
+        "secure": 8
+      },
+      "memory": 32,
+      "minRam": 60,
+      "minVcpuCount": 15,
+      "name": "RTX 5090",
+      "pool": "ADA_32_PRO",
+      "price": {
+        "community": 0.69,
+        "secure": 1.39,
+        "serverless": 1.89
+      },
+      "secure": true
+    },
+    {
+      "availability": "LOW",
+      "community": true,
+      "cudaVersions": [
+        {
+          "available": false,
+          "version": "12.4"
+        },
+        {
+          "available": true,
+          "version": "12.6"
+        },
+        {
+          "available": false,
+          "version": "13.0"
+        },
+        {
+          "available": false,
+          "version": "13.1"
+        },
+        {
+          "available": true,
+          "version": "13.2"
+        }
+      ],
+      "dataCenters": [
+        {
+          "availability": "LOW",
+          "id": "EUR-IS-1",
+          "name": "EUR-IS-1"
+        }
+      ],
+      "id": "NVIDIA RTX A4000",
+      "manufacturer": "NVIDIA",
+      "maxCount": {
+        "community": 8,
+        "secure": 10
+      },
+      "memory": 16,
+      "minRam": 31,
+      "minVcpuCount": 5,
+      "name": "RTX A4000",
+      "pool": "AMPERE_16",
+      "price": {
+        "community": 0.17,
+        "secure": 0.25,
+        "serverless": 0.58
+      },
+      "secure": true
+    }
+  ]
+}

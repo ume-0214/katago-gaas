@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -199,7 +201,7 @@ func TestEmergency(t *testing.T) {
 	e := newEnv(t)
 	calls := fakeSpawn(t, nil)
 	e.m.add(1, "katago", "running")
-	e.app.activeID.Store(1)
+	e.app.setActive("1")
 	cancelled := false
 	e.app.emergency("stop", func() { cancelled = true })
 
@@ -233,7 +235,7 @@ func TestEmergencyWithoutInstanceOrHandoff(t *testing.T) {
 	}
 
 	// destroy の場合は停止を要求しない
-	e.app.activeID.Store(1)
+	e.app.setActive("1")
 	e.app.emergency("destroy", nil)
 	if got := strings.Join((*calls)[1].args, " "); got != "destroy --after-close" {
 		t.Errorf("引数 = %s", got)
@@ -267,5 +269,64 @@ func TestSessionGPUSwitchDeclined(t *testing.T) {
 				t.Errorf("%s: 動作中の注意の有無が違います:\n%s", state, out)
 			}
 		}
+	}
+}
+
+// 以前の名前で登録されているエンジンは、起動のときに名前だけを今の名前へ直す。
+// コマンド・既定の指定・並び順と、ほかのエンジンは変えない。
+func TestSessionRenamesLegacyEngine(t *testing.T) {
+	const oldCommand = "ssh -F /old/katago_gaas.conf katago-gaas /root/katago/gtp.sh"
+	for name, c := range map[string]struct {
+		before  func(cur string) []engineEntry
+		renamed []int // 名前が変わるはずの項目
+	}{
+		"legacy": {func(cur string) []engineEntry {
+			return []engineEntry{{"A", "a.exe", true}, {legacyEngineName, cur, false}}
+		}, []int{1}},
+		"current": {func(cur string) []engineEntry {
+			return []engineEntry{{"A", "a.exe", true}, {engineName, cur, false}}
+		}, nil},
+		"legacy with old command": {func(cur string) []engineEntry {
+			return []engineEntry{{legacyEngineName, oldCommand, true}, {"B", cur, false}}
+		}, []int{0}},
+		// 利用者が名前を付けた登録と、以前の名前の登録の両方がある。名前のほかは触らない。
+		"user named and legacy": {func(cur string) []engineEntry {
+			return []engineEntry{{"自分で付けた名前", oldCommand, false}, {legacyEngineName, cur, true}}
+		}, []int{1}},
+		// 以前の名前でも、この仕組みのコマンドでなければ触らない
+		"legacy name on other engine": {func(cur string) []engineEntry {
+			return []engineEntry{{legacyEngineName, "other.exe", true}, {engineName, cur, false}}
+		}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			before := c.before(engineCommand(e.cfg))
+			list, err := json.Marshal(before)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(e.cfg.LizzieDir, "config.txt")
+			body := `{"leelaz":{"engine-settings-list":` + string(list) + `}}`
+			e.writeFile(path, body)
+			wantRC(t, e.app.session(bg), 0)
+			if len(c.renamed) == 0 {
+				if readTestFile(t, path) != body {
+					t.Errorf("直す必要がないのに設定を書き換えています: %s", readTestFile(t, path))
+				}
+				e.noOutput("エンジンの名前を")
+				return
+			}
+			want := append([]engineEntry(nil), before...)
+			for _, i := range c.renamed {
+				want[i].Name = engineName
+			}
+			if got := engines(t, e.cfg.LizzieDir); !reflect.DeepEqual(got, want) {
+				t.Errorf("エンジン = %+v\n期待 = %+v", got, want)
+			}
+			e.wantOutput("エンジンの名前を「" + engineName + "」に変えました")
+			if readTestFile(t, path+".katago-gaas.bak") != body {
+				t.Error("元の設定の控えがありません")
+			}
+		})
 	}
 }

@@ -94,7 +94,7 @@ func TestAPIListRecorded(t *testing.T) {
 		t.Fatalf("台数 = %d", len(list))
 	}
 	i := list[0]
-	if i.ID != 30000002 || i.Label != "katago" || !i.stopped() || i.sshPort() != 0 || i.DiskSpace != 10 {
+	if i.ID != "30000002" || i.Label != "katago" || !i.stopped() || i.sshPort() != 0 || i.DiskSpace != 10 {
 		t.Errorf("読み取り結果が違います: %+v", i)
 	}
 	if got := formatMoney(i.monthlyDisk()); got != "1.33" {
@@ -119,12 +119,12 @@ func TestAPIRunningRecorded(t *testing.T) {
 		t.Fatalf("一覧 = %+v, %v", list, err)
 	}
 	a, _ = newScriptedAPI(t, scripted{200, string(readTestdata(t, "instance_show_running.json"))})
-	shown, err := a.ShowInstance(context.Background(), 5*time.Second, 30000001)
+	shown, err := a.ShowInstance(context.Background(), 5*time.Second, "30000001")
 	if err != nil || shown == nil {
 		t.Fatalf("個別 = %+v, %v", shown, err)
 	}
 	for _, i := range []Instance{list[0], *shown} {
-		if i.ID != 30000001 || i.ActualStatus != "running" || i.IntendedStatus != "running" || i.stopped() {
+		if i.ID != "30000001" || i.ActualStatus != "running" || i.IntendedStatus != "running" || i.stopped() {
 			t.Errorf("状態 = %+v", i)
 		}
 		if i.sshPort() != 15253 || i.PublicIP != "203.0.113.38" {
@@ -142,7 +142,7 @@ func TestAPIListPagination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 2 || list[0].ID != 1 || list[1].ID != 2 {
+	if len(list) != 2 || list[0].ID != "1" || list[1].ID != "2" {
 		t.Fatalf("結果 = %+v", list)
 	}
 	rs := reqs()
@@ -187,8 +187,8 @@ func TestAPIListErrors(t *testing.T) {
 // 個別取得: 記録した応答と、存在しない ID。
 func TestAPIShow(t *testing.T) {
 	a, reqs := newScriptedAPI(t, scripted{200, string(readTestdata(t, "instance_show_stopped.json"))})
-	i, err := a.ShowInstance(context.Background(), 5*time.Second, 30000002)
-	if err != nil || i == nil || i.ID != 30000002 || !i.stopped() {
+	i, err := a.ShowInstance(context.Background(), 5*time.Second, "30000002")
+	if err != nil || i == nil || i.ID != "30000002" || !i.stopped() {
 		t.Fatalf("結果 = %+v, %v", i, err)
 	}
 	if r := oneRequest(t, reqs(), "GET", "/api/v0/instances/30000002/"); r.Query != "owner=me" {
@@ -196,11 +196,11 @@ func TestAPIShow(t *testing.T) {
 	}
 
 	a, _ = newScriptedAPI(t, scripted{200, string(readTestdata(t, "instance_show_missing.json"))})
-	if i, err := a.ShowInstance(context.Background(), 5*time.Second, 1); i != nil || err != nil {
+	if i, err := a.ShowInstance(context.Background(), 5*time.Second, "1"); i != nil || err != nil {
 		t.Errorf("存在しない ID: %+v, %v", i, err)
 	}
 	a, _ = newScriptedAPI(t, scripted{500, ""})
-	if _, err := a.ShowInstance(context.Background(), 5*time.Second, 1); err == nil {
+	if _, err := a.ShowInstance(context.Background(), 5*time.Second, "1"); err == nil {
 		t.Error("500 がエラーになりません")
 	}
 }
@@ -209,7 +209,7 @@ func TestAPIShow(t *testing.T) {
 func TestAPISetState(t *testing.T) {
 	for _, state := range []string{"stopped", "running"} {
 		a, reqs := newScriptedAPI(t, scripted{200, string(readTestdata(t, "stop_already_stopped.json"))})
-		if err := a.SetState(context.Background(), 5*time.Second, 7, state); err != nil {
+		if err := a.SetState(context.Background(), 5*time.Second, "7", state); err != nil {
 			t.Fatal(err)
 		}
 		r := oneRequest(t, reqs(), "PUT", "/api/v0/instances/7/")
@@ -222,7 +222,7 @@ func TestAPISetState(t *testing.T) {
 		"500":           {500, `{"success": true}`},
 	} {
 		a, _ := newScriptedAPI(t, c)
-		if a.SetState(context.Background(), 5*time.Second, 7, "stopped") == nil {
+		if a.SetState(context.Background(), 5*time.Second, "7", "stopped") == nil {
 			t.Errorf("%s: 失敗になりません", name)
 		}
 	}
@@ -231,14 +231,14 @@ func TestAPISetState(t *testing.T) {
 // 破棄の要求の形と、存在しない ID への応答。
 func TestAPIDestroy(t *testing.T) {
 	a, reqs := newScriptedAPI(t, scripted{200, `{"success": true}`})
-	if err := a.Destroy(context.Background(), 5*time.Second, 7); err != nil {
+	if err := a.Destroy(context.Background(), 5*time.Second, "7"); err != nil {
 		t.Fatal(err)
 	}
 	r := oneRequest(t, reqs(), "DELETE", "/api/v0/instances/7/")
 	wantJSON(t, r.Body, `{}`)
 
 	a, _ = newScriptedAPI(t, scripted{404, string(readTestdata(t, "destroy_missing.json"))})
-	err := a.Destroy(context.Background(), 5*time.Second, 999999999)
+	err := a.Destroy(context.Background(), 5*time.Second, "999999999")
 	if err == nil || !strings.Contains(err.Error(), "404") || !strings.Contains(err.Error(), "not found") {
 		t.Errorf("エラー = %v", err)
 	}
@@ -255,7 +255,7 @@ func TestAPISearchOffers(t *testing.T) {
 		t.Fatalf("件数 = %d", len(offers))
 	}
 	o := offers[0]
-	if o.ID != 47375950 || o.MachineID != 143874 || o.GPUName != "RTX 3090" || o.Geolocation != "South Korea, KR" || o.DphTotal <= 0 || o.StorageCost <= 0 {
+	if o.ID != "47375950" || o.MachineID != "143874" || o.GPUName != "RTX 3090" || o.Geolocation != "South Korea, KR" || o.DphTotal <= 0 || o.StorageCost <= 0 {
 		t.Errorf("読み取り結果 = %+v", o)
 	}
 	r := oneRequest(t, reqs(), "POST", "/api/v0/bundles/")
@@ -308,7 +308,7 @@ func TestAPIRequestsFollowGPUPreset(t *testing.T) {
 		if _, err := a.SearchOffers(context.Background(), 5*time.Second); err != nil {
 			t.Fatal(err)
 		}
-		if verdict, _, _ := a.Create(context.Background(), 5*time.Second, 1, ""); verdict != createOK {
+		if verdict, _, _ := a.Create(context.Background(), 5*time.Second, "1", ""); verdict != createOK {
 			t.Fatalf("%s: 借りる要求 = %s", gpu, verdict)
 		}
 		rs := reqs()
@@ -342,9 +342,9 @@ func TestAPIRequestsFollowGPUPreset(t *testing.T) {
 // 借りる要求のパスとボディ、成功と拒否の読み取り。
 func TestAPICreate(t *testing.T) {
 	a, reqs := newScriptedAPI(t, scripted{200, `{"success": true, "new_contract": 12345, "instance_api_key": "SECRETVALUE"}`})
-	verdict, id, raw := a.Create(context.Background(), 5*time.Second, 47375950, "#!/bin/bash\n")
-	if verdict != createOK || id != 12345 {
-		t.Errorf("結果 = %s %d", verdict, id)
+	verdict, id, raw := a.Create(context.Background(), 5*time.Second, "47375950", "#!/bin/bash\n")
+	if verdict != createOK || id != "12345" {
+		t.Errorf("結果 = %s %s", verdict, id)
 	}
 	if strings.Contains(raw, "SECRETVALUE") || !strings.Contains(raw, "new_contract=12345") {
 		t.Errorf("記録に鍵が入っているか、成否の項目が抜けています: %s", raw)
@@ -359,17 +359,17 @@ func TestAPICreate(t *testing.T) {
 	}`)
 
 	a, _ = newScriptedAPI(t, scripted{400, string(readTestdata(t, "create_refused_no_such_ask.json"))})
-	verdict, id, raw = a.Create(context.Background(), 5*time.Second, 1, "")
-	if verdict != createRefused || id != 0 || !strings.Contains(raw, "no_such_ask") {
-		t.Errorf("結果 = %s %d %s", verdict, id, raw)
+	verdict, id, raw = a.Create(context.Background(), 5*time.Second, "1", "")
+	if verdict != createRefused || id != "" || !strings.Contains(raw, "no_such_ask") {
+		t.Errorf("結果 = %s %s %s", verdict, id, raw)
 	}
 
 	// 通信の失敗は「分からない」
 	a, _ = newScriptedAPI(t, scripted{200, ""})
 	a.Base = "http://127.0.0.1:1/api"
-	verdict, id, raw = a.Create(context.Background(), 5*time.Second, 1, "")
-	if verdict != createUnknown || id != 0 || !strings.Contains(raw, "error:") {
-		t.Errorf("結果 = %s %d %s", verdict, id, raw)
+	verdict, id, raw = a.Create(context.Background(), 5*time.Second, "1", "")
+	if verdict != createUnknown || id != "" || !strings.Contains(raw, "error:") {
+		t.Errorf("結果 = %s %s %s", verdict, id, raw)
 	}
 }
 
@@ -380,33 +380,33 @@ func TestClassifyCreate(t *testing.T) {
 		body    string
 		err     error
 		verdict string
-		id      int64
+		id      string
 	}{
-		{"ok", 200, `{"success": true, "new_contract": 42}`, nil, createOK, 42},
-		{"ok string id", 200, `{"success": true, "new_contract": "42"}`, nil, createOK, 42},
-		{"200 without contract", 200, `{"success": true}`, nil, createUnknown, 0},
-		{"200 zero contract", 200, `{"success": true, "new_contract": 0}`, nil, createUnknown, 0},
-		{"200 success false", 200, `{"success": false}`, nil, createRefused, 0},
-		{"200 empty object", 200, `{}`, nil, createUnknown, 0},
-		{"400", 400, string(readTestdata(t, "create_refused_no_such_ask.json")), nil, createRefused, 0},
-		{"404 json", 404, `{"success": false, "error": "no_such_ask"}`, nil, createRefused, 0},
-		{"429 json", 429, `{"detail": "rate limited"}`, nil, createRefused, 0},
+		{"ok", 200, `{"success": true, "new_contract": 42}`, nil, createOK, "42"},
+		{"ok string id", 200, `{"success": true, "new_contract": "42"}`, nil, createOK, "42"},
+		{"200 without contract", 200, `{"success": true}`, nil, createUnknown, ""},
+		{"200 zero contract", 200, `{"success": true, "new_contract": 0}`, nil, createUnknown, ""},
+		{"200 success false", 200, `{"success": false}`, nil, createRefused, ""},
+		{"200 empty object", 200, `{}`, nil, createUnknown, ""},
+		{"400", 400, string(readTestdata(t, "create_refused_no_such_ask.json")), nil, createRefused, ""},
+		{"404 json", 404, `{"success": false, "error": "no_such_ask"}`, nil, createRefused, ""},
+		{"429 json", 429, `{"detail": "rate limited"}`, nil, createRefused, ""},
 		// 本文が JSON として読めない 4xx は、はっきり断られたとは言えない
-		{"404 unreadable", 404, "not found", nil, createUnknown, 0},
-		{"429 unreadable", 429, "Too Many Requests", nil, createUnknown, 0},
-		{"400 array", 400, `[]`, nil, createUnknown, 0},
-		{"500", 500, "error", nil, createUnknown, 0},
-		{"500 success false", 500, `{"success": false}`, nil, createUnknown, 0},
-		{"502", 502, "<html>", nil, createUnknown, 0},
-		{"network", 0, "", errors.New("connection reset"), createUnknown, 0},
-		{"body read error", 200, "", errors.New("unexpected EOF"), createUnknown, 0},
-		{"unreadable", 200, "<html>", nil, createUnknown, 0},
-		{"truncated", 200, `{"success": true, "new_con`, nil, createUnknown, 0},
+		{"404 unreadable", 404, "not found", nil, createUnknown, ""},
+		{"429 unreadable", 429, "Too Many Requests", nil, createUnknown, ""},
+		{"400 array", 400, `[]`, nil, createUnknown, ""},
+		{"500", 500, "error", nil, createUnknown, ""},
+		{"500 success false", 500, `{"success": false}`, nil, createUnknown, ""},
+		{"502", 502, "<html>", nil, createUnknown, ""},
+		{"network", 0, "", errors.New("connection reset"), createUnknown, ""},
+		{"body read error", 200, "", errors.New("unexpected EOF"), createUnknown, ""},
+		{"unreadable", 200, "<html>", nil, createUnknown, ""},
+		{"truncated", 200, `{"success": true, "new_con`, nil, createUnknown, ""},
 	}
 	for _, c := range cases {
 		v, id := classifyCreate(c.st, []byte(c.body), c.err)
 		if v != c.verdict || id != c.id {
-			t.Errorf("%s: (%s, %d), want (%s, %d)", c.name, v, id, c.verdict, c.id)
+			t.Errorf("%s: (%s, %q), want (%s, %q)", c.name, v, id, c.verdict, c.id)
 		}
 	}
 }

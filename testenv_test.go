@@ -631,6 +631,7 @@ type env struct {
 	dir string
 	cfg *Config
 	m   *mockAPI
+	api *API // app.api と同じもの(vast.ai の API。キーを直接確かめるのに使う)
 	app *App
 	out *syncBuffer
 }
@@ -647,6 +648,7 @@ func newEnv(t *testing.T) *env {
 	}
 	m := newMockAPI(t)
 	cfg := &Config{
+		Service:            svcVast,
 		APIBase:            m.srv.URL + "/api",
 		APIKey:             testKey,
 		Label:              "katago",
@@ -674,7 +676,8 @@ func newEnv(t *testing.T) *env {
 		OpScale:            1,
 	}
 	e := &env{t: t, dir: dir, cfg: cfg, m: m, out: &syncBuffer{}}
-	e.app = &App{cfg: cfg, api: newAPI(cfg), out: &Out{w: e.out}}
+	e.api = newAPI(cfg)
+	e.app = &App{cfg: cfg, api: e.api, out: &Out{w: e.out}}
 	e.writeFile(cfg.KeyFile, "dummy")
 	e.writeFile(filepath.Join(cfg.LizzieDir, "config.txt"), `{"engine": "ssh -F katago_gaas.conf katago-gaas"}`)
 	t.Cleanup(func() {

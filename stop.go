@@ -61,7 +61,7 @@ func (a *App) creditText(ctx context.Context) string {
 func (a *App) stop(ctx context.Context, opts stopOpts) int {
 	fail := func() int {
 		a.say("【警告】停止を確認できませんでした。課金が続いている可能性があります。")
-		a.say("「破棄」を実行するか、ここで確認してください: %s", consoleURL)
+		a.say("「破棄」を実行するか、ここで確認してください: %s", a.cfg.consoleURL())
 		return 1
 	}
 
@@ -101,7 +101,7 @@ func (a *App) stop(ctx context.Context, opts stopOpts) int {
 		disk += i.monthlyDisk()
 	}
 	if n := final.others(); n != 0 {
-		a.say("注意: KataGo 用以外のインスタンスが %d 件あります(このプログラムの対象外です。課金されていないか確認してください): %s", n, consoleURL)
+		a.say("注意: KataGo 用以外のインスタンスが %d 件あります(このプログラムの対象外です。課金されていないか確認してください): %s", n, a.cfg.consoleURL())
 	}
 	if len(mine) == 0 {
 		// 一覧は空でも、結果が不明な借りる要求が残っていれば「課金なし」とは言い切らない。
@@ -133,7 +133,7 @@ func (a *App) stop(ctx context.Context, opts stopOpts) int {
 func (a *App) destroy(ctx context.Context, opts stopOpts) int {
 	fail := func() int {
 		a.say("【警告】破棄を確認できませんでした。課金が続いている可能性があります。")
-		a.say("必ずここで確認してください: %s", consoleURL)
+		a.say("必ずここで確認してください: %s", a.cfg.consoleURL())
 		return 1
 	}
 
@@ -167,7 +167,7 @@ func (a *App) destroy(ctx context.Context, opts stopOpts) int {
 		return fail()
 	}
 	if n := final.others(); n != 0 {
-		a.say("注意: KataGo 用以外のインスタンスが %d 件あります(このプログラムの対象外です。課金されていないか確認してください): %s", n, consoleURL)
+		a.say("注意: KataGo 用以外のインスタンスが %d 件あります(このプログラムの対象外です。課金されていないか確認してください): %s", n, a.cfg.consoleURL())
 	}
 	if left, pending := a.pendingLeft(time.Now()); pending {
 		a.sayPending(left)
@@ -185,7 +185,7 @@ func (a *App) destroy(ctx context.Context, opts stopOpts) int {
 func (a *App) status(ctx context.Context) int {
 	l, err := a.peek(ctx, 60*time.Second) // 表示のためだけの取得(記録は変更しない)
 	if err != nil {
-		a.say("インスタンスの一覧を取得できませんでした。ここで確認してください: %s", consoleURL)
+		a.say("インスタンスの一覧を取得できませんでした。ここで確認してください: %s", a.cfg.consoleURL())
 		return 1
 	}
 	mine := l.mine()
@@ -199,13 +199,13 @@ func (a *App) status(ctx context.Context) int {
 	for _, i := range mine {
 		switch {
 		case i.stopped():
-			a.say("インスタンス %d: 停止中(GPU の課金なし。ディスク料金 月 $%s)", i.ID, formatMoney(i.monthlyDisk()))
+			a.say("インスタンス %s: 停止中(GPU の課金なし。ディスク料金 月 $%s)", i.ID, formatMoney(i.monthlyDisk()))
 		default:
-			a.say("インスタンス %d: 停止していません(状態 %s / 指示 %s)。GPU の課金が発生している可能性があります", i.ID, i.actual(), i.intended())
+			a.say("インスタンス %s: 停止していません(状態 %s / 指示 %s)。GPU の課金が発生している可能性があります", i.ID, i.actual(), i.intended())
 		}
 	}
 	if n := l.others(); n != 0 {
-		a.say("注意: KataGo 用以外のインスタンスが %d 件あります(このプログラムの対象外です。課金されていないか確認してください): %s", n, consoleURL)
+		a.say("注意: KataGo 用以外のインスタンスが %d 件あります(このプログラムの対象外です。課金されていないか確認してください): %s", n, a.cfg.consoleURL())
 	}
 	a.say("残高: $%s", a.creditText(ctx))
 	return 0

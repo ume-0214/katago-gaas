@@ -1,5 +1,5 @@
-// katago-gaas: vast.ai の GPU で KataGo を動かし、LizzieYzy から使うための道具。
-// vast.ai の API と ssh だけを使う(WSL も vastai コマンドも要らない)。
+// katago-gaas: GPU の貸し出しサービス(vast.ai / RunPod)の GPU で KataGo を動かし、LizzieYzy から使うための道具。
+// サービスの API と ssh だけを使う(WSL も、サービスごとのコマンドも要らない)。
 package main
 
 import (
@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const version = "3.0.0"
+const version = "3.1.0"
 
 func usage(w io.Writer) {
 	fmt.Fprint(w, `使い方: katago-gaas [コマンド]
@@ -20,10 +20,12 @@ func usage(w io.Writer) {
   (コマンドなし)  操作用のウィンドウを開く(Windows)
   session   GPU を用意して LizzieYzy を起動し、閉じたら GPU を停止する
   start     GPU を用意するだけ(停止中なら再開、無ければ新しく借りる)
-  stop      GPU を停止する(ディスクは残す。次回は1分ほどで再開できる)
+  stop      GPU を停止する(ディスクは残す。次回は短い時間で再開できる)
   destroy   インスタンスを破棄する(課金を完全に止める)
   status    いまの状態と残高を表示する
   version   バージョンを表示する
+
+使うサービス(vast.ai / RunPod)は、ウィンドウで選ぶか、設定ファイルの SERVICE で指定する。
 `)
 }
 
@@ -90,39 +92,49 @@ func run(args []string, getenv func(string) string, stdout io.Writer) int {
 		out.log = f
 		fmt.Fprintf(f, "%s --- %s %v\n", time.Now().Format("2006-01-02 15:04:05"), name, args[1:])
 	}
-	cfg.APIKey, err = loadAPIKey(cfg.StateDir, getenv)
+	cfg.APIKey, err = loadAPIKey(cfg.svc(), cfg.StateDir, getenv)
 	if err != nil {
 		out.Say("%v", err)
 		out.Say("katago-gaas を引数なしで起動して(ダブルクリックして)、初期設定で API キーを入力してください。")
 		return 1
 	}
-	app := &App{cfg: cfg, api: newAPI(cfg), out: out}
+	app := &App{cfg: cfg, api: newProvider(cfg), out: out}
 	ignorePipe()
 
 	bg := context.Background()
+	// どのコマンドでも、終わりに、選んでいないほうのサービスにインスタンスが残っていたら知らせる(そちらには何もしない)。
+	others := func(rc int) int {
+		if afterClose {
+			return rc
+		}
+		for _, note := range otherServiceNotes(bg, defDir, getenv, cfg) {
+			out.Say("%s", note)
+		}
+		return rc
+	}
 	switch name {
 	case "session":
 		ctx, cancel := context.WithCancel(bg)
 		defer cancel()
 		app.watchSignals(cancel, true, "stop")
-		return app.session(ctx)
+		return others(app.session(ctx))
 	case "start":
 		ctx, cancel := context.WithCancel(bg)
 		defer cancel()
 		app.watchSignals(cancel, true, "stop")
-		return app.start(ctx)
+		return others(app.start(ctx))
 	case "stop":
 		if !afterClose {
 			app.watchSignals(nil, false, "stop")
 		}
-		return app.stop(bg, stopOpts{settle: afterClose})
+		return others(app.stop(bg, stopOpts{settle: afterClose}))
 	case "destroy":
 		if !afterClose {
 			app.watchSignals(nil, false, "destroy")
 		}
-		return app.destroy(bg, stopOpts{settle: afterClose})
+		return others(app.destroy(bg, stopOpts{settle: afterClose}))
 	default:
-		return app.status(bg)
+		return others(app.status(bg))
 	}
 }
 
@@ -186,7 +198,7 @@ func (a *App) emergency(afterCmd string, cancel context.CancelFunc) {
 		spawned = spawnDetachedFn(exe, afterCmd, "--after-close") == nil
 	}
 	var wg sync.WaitGroup
-	if id := a.activeID.Load(); id != 0 && afterCmd == "stop" {
+	if id := a.active(); id != "" && afterCmd == "stop" {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -196,7 +208,7 @@ func (a *App) emergency(afterCmd string, cancel context.CancelFunc) {
 	if spawned {
 		a.say("ウィンドウが閉じられます。GPU の後始末は裏で続けます(記録: %s)", a.cfg.logPath())
 	} else {
-		a.say("【警告】ウィンドウが閉じられます。後始末を引き継げませんでした。必ず確認してください: %s", consoleURL)
+		a.say("【警告】ウィンドウが閉じられます。後始末を引き継げませんでした。必ず確認してください: %s", a.cfg.consoleURL())
 	}
 	if cancel != nil {
 		cancel()
