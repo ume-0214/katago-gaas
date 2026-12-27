@@ -1,0 +1,10 @@
+{
+ "id": 1,
+ "balance": 0,
+ "credit": 9.7,
+ "can_pay": true,
+ "has_billing": true,
+ "total_spend": -0.3,
+ "username": "REDACTED",
+ "email": "REDACTED"
+}

@@ -1,0 +1,15 @@
+legacy-wsl/
+/katago-gaas
+*.exe
+dist/
+site/
+
+# 実行時にできるファイル(誤って置いたときに備える)
+api_key.dat
+vast_api_key
+katago-gaas.ini
+*.log
+*.log.old
+vast_ed25519
+vast_ed25519.pub
+*.tmp

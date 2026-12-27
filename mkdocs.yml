@@ -1,0 +1,66 @@
+site_name: katago-gaas
+site_description: 時間貸しの GPU(vast.ai)で KataGo を動かし、Windows の LizzieYzy から棋譜を解析するためのツール
+site_url: https://ume-0214.github.io/katago-gaas/
+repo_url: https://github.com/ume-0214/katago-gaas
+repo_name: ume-0214/katago-gaas
+edit_uri: ""
+
+theme:
+  name: material
+  language: ja
+  features:
+    - navigation.top
+    - navigation.footer
+    - content.code.copy
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/weather-night
+        name: 暗い配色に切り替える
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/weather-sunny
+        name: 明るい配色に切り替える
+
+nav:
+  - ホーム: index.md
+  - 使用方法:
+      - セットアップ: getting-started.md
+      - 基本操作: usage.md
+      - 料金と課金の注意: billing.md
+      - トラブルシューティング: troubleshooting.md
+  - 詳細:
+      - 設定: settings.md
+      - ファイルの場所とアンインストール: files.md
+      - コマンドライン: cli.md
+  - 設計:
+      - 構成と処理の流れ: internals.md
+      - ビルドとテスト・確認状況: development.md
+
+plugins:
+  - search:
+      lang: ja
+
+markdown_extensions:
+  - tables
+  - toc:
+      permalink: true
+      # 日本語の見出しをそのままリンク先の名前にする(GitHub 上の表示と同じ形)
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+validation:
+  links:
+    anchors: warn
+    not_found: warn
+    absolute_links: warn
+    unrecognized_links: warn

@@ -1,0 +1,1112 @@
+//go:build windows
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"runtime"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"unsafe"
+)
+
+// 操作用のウィンドウ。引数なしで起動したとき(ダブルクリックしたとき)に開く。
+// 画面の操作は1つのスレッド(このファイルの runGUI を呼んだスレッド)だけで行い、
+// 通信などの時間の掛かる処理は別の goroutine で動かして、結果を post で画面に戻す。
+
+var (
+	user32  = syscall.NewLazyDLL("user32.dll")
+	gdi32   = syscall.NewLazyDLL("gdi32.dll")
+	shell32 = syscall.NewLazyDLL("shell32.dll")
+	ole32   = syscall.NewLazyDLL("ole32.dll")
+	comctl  = syscall.NewLazyDLL("comctl32.dll")
+
+	pRegisterClassEx     = user32.NewProc("RegisterClassExW")
+	pCreateWindowEx      = user32.NewProc("CreateWindowExW")
+	pDefWindowProc       = user32.NewProc("DefWindowProcW")
+	pGetMessage          = user32.NewProc("GetMessageW")
+	pTranslateMessage    = user32.NewProc("TranslateMessage")
+	pDispatchMessage     = user32.NewProc("DispatchMessageW")
+	pIsDialogMessage     = user32.NewProc("IsDialogMessageW")
+	pPostMessage         = user32.NewProc("PostMessageW")
+	pSendMessage         = user32.NewProc("SendMessageW")
+	pPostQuitMessage     = user32.NewProc("PostQuitMessage")
+	pDestroyWindow       = user32.NewProc("DestroyWindow")
+	pShowWindow          = user32.NewProc("ShowWindow")
+	pUpdateWindow        = user32.NewProc("UpdateWindow")
+	pEnableWindow        = user32.NewProc("EnableWindow")
+	pSetWindowText       = user32.NewProc("SetWindowTextW")
+	pGetWindowText       = user32.NewProc("GetWindowTextW")
+	pGetWindowTextLength = user32.NewProc("GetWindowTextLengthW")
+	pMessageBox          = user32.NewProc("MessageBoxW")
+	pLoadCursor          = user32.NewProc("LoadCursorW")
+	pGetSystemMetrics    = user32.NewProc("GetSystemMetrics")
+	pSystemParametersInf = user32.NewProc("SystemParametersInfoW")
+	pSetFocus            = user32.NewProc("SetFocus")
+	pSetForegroundWindow = user32.NewProc("SetForegroundWindow")
+	pFindWindow          = user32.NewProc("FindWindowW")
+	pSetTimer            = user32.NewProc("SetTimer")
+	pAdjustWindowRectEx  = user32.NewProc("AdjustWindowRectEx")
+	pGetDpiForSystem     = user32.NewProc("GetDpiForSystem")
+	pSetDpiAwarenessCtx  = user32.NewProc("SetProcessDpiAwarenessContext")
+	pSetProcessDPIAware  = user32.NewProc("SetProcessDPIAware")
+	pInvalidateRect      = user32.NewProc("InvalidateRect")
+	pFlashWindow         = user32.NewProc("FlashWindow")
+	pGetWindowRect       = user32.NewProc("GetWindowRect")
+
+	pCreateFontIndirect = gdi32.NewProc("CreateFontIndirectW")
+
+	pShellExecute        = shell32.NewProc("ShellExecuteW")
+	pSHBrowseForFolder   = shell32.NewProc("SHBrowseForFolderW")
+	pSHGetPathFromIDList = shell32.NewProc("SHGetPathFromIDListW")
+	pExtractIconEx       = shell32.NewProc("ExtractIconExW")
+
+	pOleInitialize  = ole32.NewProc("OleInitialize")
+	pCoTaskMemFree  = ole32.NewProc("CoTaskMemFree")
+	pInitCommonCtrl = comctl.NewProc("InitCommonControlsEx")
+
+	pGetModuleHandle = kernel32.NewProc("GetModuleHandleW")
+	pCreateMutex     = kernel32.NewProc("CreateMutexW")
+)
+
+const (
+	wmDestroy         = 0x0002
+	wmClose           = 0x0010
+	wmQueryEndSession = 0x0011
+	wmSetFont         = 0x0030
+	wmSetIcon         = 0x0080
+	wmCommand         = 0x0111
+	wmTimer           = 0x0113
+	wmRun             = 0x8000 + 1 // WM_APP+1: 画面のスレッドで実行する処理が届いた
+
+	emSetSel      = 0x00B1
+	emScrollCaret = 0x00B7
+	emReplaceSel  = 0x00C2
+	emSetLimit    = 0x00C5
+
+	wsChild      = 0x40000000
+	wsVisible    = 0x10000000
+	wsTabStop    = 0x00010000
+	wsVScroll    = 0x00200000
+	wsMainWindow = 0x00CA0000 | 0x02000000 // 枠・タイトル・閉じる・最小化、子の領域は塗らない
+	wsDialog     = 0x80C80000              // WS_POPUP|WS_CAPTION|WS_SYSMENU
+	wsExEdge     = 0x00000200
+	wsExDlgFrame = 0x00000001
+
+	bsDefault   = 0x0001
+	ssNoPrefix  = 0x0080
+	esMultiline = 0x0004
+	esPassword  = 0x0020
+	esAutoV     = 0x0040
+	esAutoH     = 0x0080
+	esReadOnly  = 0x0800
+
+	mbOK       = 0x00
+	mbOKCancel = 0x01
+	mbYesNo    = 0x04
+	mbError    = 0x10
+	mbQuestion = 0x20
+	mbWarning  = 0x30
+	mbInfo     = 0x40
+	mbDefault2 = 0x100
+	idOK       = 1
+	idCancel   = 2
+	idYes      = 6
+)
+
+// 部品の番号
+const (
+	cStart = 101 + iota
+	cStop
+	cDestroy
+	cSetup
+	cRefresh
+	cSite
+	cKeyPage // 入力ウィンドウの「キーのページを開く」
+	cGPU     // 借りる GPU の選択欄
+)
+
+// 選択欄(COMBOBOX)の合図と指示
+const (
+	cbsDropDownList = 0x0003
+	cbnSelChange    = 1
+	cbAddString     = 0x0143
+	cbGetCurSel     = 0x0147
+	cbResetContent  = 0x014B
+	cbSetCurSel     = 0x014E
+)
+
+const (
+	mainClass  = "KataGoGaasMain"
+	inputClass = "KataGoGaasInput"
+	appTitle   = "katago-gaas"
+)
+
+type wndClassEx struct {
+	size       uint32
+	style      uint32
+	wndProc    uintptr
+	clsExtra   int32
+	wndExtra   int32
+	instance   uintptr
+	icon       uintptr
+	cursor     uintptr
+	background uintptr
+	menuName   *uint16
+	className  *uint16
+	iconSm     uintptr
+}
+
+type winMsg struct {
+	hwnd    uintptr
+	message uint32
+	wParam  uintptr
+	lParam  uintptr
+	time    uint32
+	x, y    int32
+	private uint32
+}
+
+type winRect struct{ left, top, right, bottom int32 }
+
+type logFont struct {
+	height, width, escapement, orientation, weight       int32
+	italic, underline, strikeOut, charSet                byte
+	outPrecision, clipPrecision, quality, pitchAndFamily byte
+	faceName                                             [32]uint16
+}
+
+type nonClientMetrics struct {
+	size                                                        uint32
+	borderWidth, scrollWidth, scrollHeight, capWidth, capHeight int32
+	captionFont                                                 logFont
+	smCapWidth, smCapHeight                                     int32
+	smCaptionFont                                               logFont
+	menuWidth, menuHeight                                       int32
+	menuFont, statusFont, messageFont                           logFont
+	paddedBorderWidth                                           int32
+}
+
+type browseInfo struct {
+	owner       uintptr
+	root        uintptr
+	displayName *uint16
+	title       *uint16
+	flags       uint32
+	callback    uintptr
+	lParam      uintptr
+	image       int32
+}
+
+func u16(s string) *uint16 {
+	p, err := syscall.UTF16PtrFromString(strings.ReplaceAll(s, "\x00", " "))
+	if err != nil {
+		p, _ = syscall.UTF16PtrFromString("")
+	}
+	return p
+}
+
+// gui は主ウィンドウの状態。画面のスレッドからだけ触る(queue だけは例外)。
+type gui struct {
+	hwnd, hStatus, hDetail, hStart, hStop, hDestroy, hLog, hSetup, hRefresh, hSite uintptr
+	hGPU, hGPUHint                                                                 uintptr
+	font, bigFont                                                                  uintptr
+	scale                                                                          float64
+
+	getenv func(string) string
+	app    *App
+	defDir string
+	cfgBad string // 設定の誤り(あれば、解析を始めさせない)
+
+	busy          string // "" / "session" / "stop" / "destroy" / "setup"
+	phase         string
+	phaseSince    time.Time
+	price         float64 // 動作中の1時間あたりの料金(分かれば)
+	cancel        context.CancelFunc
+	stopRequested bool
+	closeWhenDone bool
+	needs         []string
+	refreshSeq    int
+
+	mu    sync.Mutex
+	queue []func()
+
+	// 入力ウィンドウ(開いている間だけ)
+	input struct {
+		hwnd, edit uintptr
+		done       bool
+		ok         bool
+		text       string
+	}
+}
+
+var theGUI *gui
+
+// post は fn を画面のスレッドで実行させる(どの goroutine から呼んでもよい)。
+func (g *gui) post(fn func()) {
+	g.mu.Lock()
+	g.queue = append(g.queue, fn)
+	g.mu.Unlock()
+	pPostMessage.Call(g.hwnd, wmRun, 0, 0)
+}
+
+func (g *gui) drain() {
+	for {
+		g.mu.Lock()
+		q := g.queue
+		g.queue = nil
+		g.mu.Unlock()
+		if len(q) == 0 {
+			return
+		}
+		for _, fn := range q {
+			fn()
+		}
+	}
+}
+
+// ask は fn を画面のスレッドで実行して、結果を待つ(画面のスレッド以外から呼ぶ)。
+func ask[T any](g *gui, fn func() T) T {
+	ch := make(chan T, 1)
+	g.post(func() { ch <- fn() })
+	return <-ch
+}
+
+// --- 部品 ---
+
+func (g *gui) px(v int) uintptr { return uintptr(int(float64(v)*g.scale + 0.5)) }
+
+func (g *gui) control(parent uintptr, class, text string, style, exStyle uintptr, x, y, w, h int, id uintptr) uintptr {
+	hInst, _, _ := pGetModuleHandle.Call(0)
+	h2, _, _ := pCreateWindowEx.Call(exStyle, uintptr(unsafe.Pointer(u16(class))), uintptr(unsafe.Pointer(u16(text))),
+		wsChild|wsVisible|style, g.px(x), g.px(y), g.px(w), g.px(h), parent, id, hInst, 0)
+	pSendMessage.Call(h2, wmSetFont, g.font, 1)
+	return h2
+}
+
+func setText(h uintptr, s string) { pSetWindowText.Call(h, uintptr(unsafe.Pointer(u16(s)))) }
+
+func getText(h uintptr) string {
+	n, _, _ := pGetWindowTextLength.Call(h)
+	buf := make([]uint16, n+1)
+	pGetWindowText.Call(h, uintptr(unsafe.Pointer(&buf[0])), n+1)
+	return syscall.UTF16ToString(buf)
+}
+
+func enable(h uintptr, on bool) {
+	v := uintptr(0)
+	if on {
+		v = 1
+	}
+	pEnableWindow.Call(h, v)
+}
+
+func (g *gui) msgBox(owner uintptr, text string, flags uintptr) uintptr {
+	r, _, _ := pMessageBox.Call(owner, uintptr(unsafe.Pointer(u16(text))), uintptr(unsafe.Pointer(u16(appTitle))), flags)
+	return r
+}
+
+func openURL(owner uintptr, url string) {
+	pShellExecute.Call(owner, uintptr(unsafe.Pointer(u16("open"))), uintptr(unsafe.Pointer(u16(url))), 0, 0, 1)
+}
+
+// --- 記録の表示 ---
+
+// guiWriter は Out の出力を、時刻を付けて画面の記録欄に流す。
+type guiWriter struct {
+	g    *gui
+	mu   sync.Mutex
+	part string // 改行がまだ来ていない書きかけの行
+}
+
+func (w *guiWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	text := w.part + strings.ReplaceAll(string(p), "\r\n", "\n")
+	i := strings.LastIndexByte(text, '\n')
+	if i < 0 {
+		w.part = text
+		w.mu.Unlock()
+		return len(p), nil
+	}
+	w.part = text[i+1:]
+	lines := strings.Split(text[:i], "\n")
+	w.mu.Unlock()
+
+	now := time.Now().Format("15:04:05")
+	var b strings.Builder
+	for _, line := range lines {
+		line = strings.TrimRight(strings.TrimPrefix(line, "[katago-gaas] "), "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		b.WriteString(now + "  " + line + "\r\n")
+	}
+	if s := b.String(); s != "" {
+		w.g.post(func() { w.g.appendLog(s) })
+	}
+	return len(p), nil
+}
+
+func (g *gui) appendLog(s string) {
+	n, _, _ := pGetWindowTextLength.Call(g.hLog)
+	if n > 200000 { // 長くなりすぎたら古い半分を捨てる(全文はログファイルにある)
+		old := getText(g.hLog)
+		cut := len(old) / 2
+		if i := strings.Index(old[cut:], "\n"); i >= 0 {
+			cut += i + 1
+		}
+		setText(g.hLog, old[cut:])
+		n, _, _ = pGetWindowTextLength.Call(g.hLog)
+	}
+	pSendMessage.Call(g.hLog, emSetSel, n, n)
+	pSendMessage.Call(g.hLog, emReplaceSel, 0, uintptr(unsafe.Pointer(u16(s))))
+	pSendMessage.Call(g.hLog, emScrollCaret, 0, 0)
+	pInvalidateRect.Call(g.hLog, 0, 1) // 描き残しが出ないよう、欄の全体を描き直させる
+}
+
+// --- 状態の表示 ---
+
+func (g *gui) setStatus(status, detail string) {
+	setText(g.hStatus, status)
+	setText(g.hDetail, detail)
+}
+
+func (g *gui) updateButtons() {
+	idle := g.busy == ""
+	hasKey := g.app.cfg.APIKey != ""
+	label := "起動"
+	if len(g.needs) > 0 {
+		label = "初期設定をする"
+	}
+	setText(g.hStart, label)
+	enable(g.hStart, idle && (len(g.needs) > 0 || g.cfgBad == ""))
+	enable(g.hStop, hasKey && (idle || g.busy == "session" && !g.stopRequested && g.phase != phaseStopping))
+	enable(g.hDestroy, hasKey && idle)
+	enable(g.hSetup, idle)
+	enable(g.hRefresh, idle)
+	enable(g.hGPU, idle && !g.app.cfg.GPUCustom)
+}
+
+// syncGPU は、選択欄と、その横の説明を、いまの設定に合わせる。
+func (g *gui) syncGPU() {
+	cfg := g.app.cfg
+	pSendMessage.Call(g.hGPU, cbResetContent, 0, 0)
+	if cfg.GPUCustom {
+		// 設定ファイルで検索する名前を直接指定しているときは、画面からは変えない
+		pSendMessage.Call(g.hGPU, cbAddString, 0, uintptr(unsafe.Pointer(u16("設定ファイルの指定"))))
+		pSendMessage.Call(g.hGPU, cbSetCurSel, 0, 0)
+	} else {
+		for i, p := range gpuPresets {
+			pSendMessage.Call(g.hGPU, cbAddString, 0, uintptr(unsafe.Pointer(u16(p.Name))))
+			if p.Name == cfg.GPU {
+				pSendMessage.Call(g.hGPU, cbSetCurSel, uintptr(i), 0)
+			}
+		}
+	}
+	hint := fmt.Sprintf("料金の上限 $%s/時 ・ ディスク %d GB", cfg.MaxPrice, cfg.DiskGB)
+	if cfg.GPUCustom {
+		hint = strings.Join(cfg.GPUNames, " / ") + " ・ " + hint
+	}
+	setText(g.hGPUHint, hint)
+	enable(g.hGPU, g.busy == "" && !cfg.GPUCustom)
+}
+
+// onGPU は、選択欄で GPU の種類が選ばれたときの処理。設定ファイルに保存して読み直す。
+func (g *gui) onGPU() {
+	if g.busy != "" || g.app.cfg.GPUCustom {
+		g.syncGPU()
+		return
+	}
+	i, _, _ := pSendMessage.Call(g.hGPU, cbGetCurSel, 0, 0)
+	if int(i) < 0 || int(i) >= len(gpuPresets) || gpuPresets[i].Name == g.app.cfg.GPU {
+		return
+	}
+	name := gpuPresets[i].Name
+	err := os.MkdirAll(g.app.cfg.StateDir, 0o700)
+	if err == nil {
+		err = setIni(g.app.cfg.iniPath(), "GPU", name)
+	}
+	if err != nil {
+		g.app.say("GPU の選択を保存できませんでした: %v", err)
+		g.syncGPU()
+		return
+	}
+	g.reload(false)
+	cfg := g.app.cfg
+	if cfg.GPU == name && !cfg.GPUCustom {
+		g.app.say("借りる GPU を %s にしました(料金の上限 $%s/時)。次に新しく借りるときから使います", name, cfg.MaxPrice)
+	} else {
+		g.app.say("借りる GPU を変えられませんでした(環境変数 GPU か GPU_NAMES が設定されていると、そちらが使われます)")
+	}
+	g.refresh()
+}
+
+func elapsedText(d time.Duration) string {
+	s := int(d.Seconds())
+	if s < 3600 {
+		return fmt.Sprintf("%d:%02d", s/60, s%60)
+	}
+	return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
+}
+
+// showPhase は解析セッションの進み具合を表示する(1秒ごとにも呼ばれる)。
+func (g *gui) showPhase() {
+	el := elapsedText(time.Since(g.phaseSince))
+	switch g.phase {
+	case phasePreparing:
+		g.setStatus("GPU を準備しています…", "経過 "+el+" ・ 準備ができると LizzieYzy が開きます")
+	case phaseAnalyzing:
+		d := "経過 " + el
+		if g.price > 0 {
+			d += fmt.Sprintf(" ・ GPU $%.3f/時", g.price)
+		}
+		g.setStatus("解析中(LizzieYzy を閉じると GPU を停止します)", d)
+	case phaseStopping:
+		g.setStatus("GPU を停止しています…", "経過 "+el+" ・ 停止を確認するまでお待ちください")
+	}
+}
+
+func (g *gui) setPhase(p string) {
+	g.phase, g.phaseSince = p, time.Now()
+	g.showPhase()
+	g.updateButtons()
+	if p == phaseAnalyzing {
+		// 料金を表示するために、使っているインスタンスの情報を1回取る
+		app := g.app
+		if id := app.activeID.Load(); id != 0 {
+			go func() {
+				inst, err := app.api.ShowInstance(context.Background(), 30*time.Second, id)
+				if err == nil && inst != nil {
+					g.post(func() {
+						// 取っている間に別のセッションに替わっていたら使わない
+						if g.busy == "session" && g.app == app && app.activeID.Load() == id {
+							g.price = inst.DphTotal
+						}
+					})
+				}
+			}()
+		}
+	}
+}
+
+// refresh は、いまの状態(初期設定の要否、インスタンス、残高)を調べて表示する。
+func (g *gui) refresh() {
+	if g.busy != "" {
+		return
+	}
+	g.needs = g.app.setupNeeds()
+	g.updateButtons()
+	g.refreshSeq++
+	seq := g.refreshSeq
+	app := g.app
+	if app.cfg.APIKey == "" {
+		g.setStatus("初期設定が必要です", "「初期設定をする」を押して、vast.ai の API キーなどを設定してください")
+		return
+	}
+	if len(g.needs) > 0 {
+		g.setStatus("初期設定が必要です", "未設定: "+strings.Join(g.needs, "、"))
+	} else {
+		g.setStatus("状態を確認しています…", "")
+	}
+	go func() {
+		ctx := context.Background()
+		l, err := app.peek(ctx, 60*time.Second) // 表示のためだけの取得(記録は変更しない)
+		credit := "?"
+		if err == nil {
+			credit = app.creditText(ctx)
+		}
+		_, pending := app.pendingLeft(time.Now())
+		g.post(func() {
+			if g.busy != "" || seq != g.refreshSeq {
+				return
+			}
+			g.showSnapshot(l, err, credit, pending)
+		})
+	}()
+}
+
+func (g *gui) showSnapshot(l *listing, err error, credit string, pending bool) {
+	if err != nil {
+		g.setStatus("状態を取得できませんでした", "インターネット接続を確かめて「状態を更新」を押してください")
+		return
+	}
+	mine := l.mine()
+	running := 0
+	for i := range mine {
+		if !mine[i].stopped() {
+			running++
+		}
+	}
+	bal := "残高 $" + credit
+	var status, detail string
+	switch {
+	case running > 0:
+		status = "GPU が動いています(課金中)"
+		detail = bal + " ・ 使い終わったら「停止」を押してください"
+		if len(mine) == 1 && mine[0].DphTotal > 0 {
+			detail = fmt.Sprintf("GPU $%.3f/時 ・ ", mine[0].DphTotal) + detail
+		}
+	case len(mine) == 0 && pending:
+		status = "借りる要求の結果を確認できていません"
+		detail = bal + " ・ 数分後に「状態を更新」を押してください"
+	case len(mine) == 0 && l.others() != 0:
+		// このプログラムの対象外のインスタンスがあるので、課金が無いとは言い切らない
+		status = "KataGo 用のインスタンスなし"
+		detail = bal + fmt.Sprintf(" ・ ほかのインスタンスが %d 件あります(「vast.ai の管理画面」で確認してください)", l.others())
+	case len(mine) == 0:
+		status = "インスタンスなし(課金は発生していません)"
+		detail = bal + " ・ 「起動」で新しく借ります(準備に数分かかります)"
+	case len(mine) == 1:
+		status = "停止中(GPU の課金なし)"
+		if l.others() != 0 {
+			// このプログラムの対象外のインスタンスがあるので、課金が無いとは言い切らない
+			status = "KataGo 用の GPU は停止中"
+		}
+		detail = "ディスク料金 月 $" + formatMoney(mine[0].monthlyDisk()) + " ・ " + bal
+		if name := mine[0].GPUName; name != "" {
+			detail = name + " ・ " + detail
+		}
+	default:
+		status = fmt.Sprintf("停止中のインスタンスが %d 件あります", len(mine))
+		detail = bal + " ・ 「破棄」で整理してから起動してください"
+	}
+	if len(g.needs) > 0 {
+		if running == 0 {
+			return // 初期設定の案内を表示したままにする
+		}
+		detail = "未設定: " + strings.Join(g.needs, "、")
+		g.setStatus(status, detail)
+		return
+	}
+	if n := l.others(); n != 0 && len(mine) != 0 {
+		detail += fmt.Sprintf(" ・ ほかのインスタンス %d 件(課金は管理画面で確認)", n)
+	}
+	g.setStatus(status, detail)
+}
+
+// --- 操作 ---
+
+func (g *gui) begin(kind string) {
+	g.busy, g.stopRequested, g.price = kind, false, 0
+	g.updateButtons()
+}
+
+func (g *gui) finish() {
+	g.busy, g.phase, g.cancel = "", "", nil
+	g.app.onPhase = nil
+	g.refresh()
+}
+
+func (g *gui) onStart() {
+	if g.busy != "" {
+		return
+	}
+	if len(g.needs) > 0 {
+		g.runSetup()
+		return
+	}
+	// 設定を読み直して、誤りがあれば借りる前に知らせる
+	if !g.reload(true) {
+		return
+	}
+	// 読み直した設定(API キーが変わっていることがある)でも初期設定が済んでいることを確かめる
+	if g.needs = g.app.setupNeeds(); len(g.needs) > 0 {
+		g.app.say("初期設定が済んでいません(未設定: %s)。「初期設定をする」を押してください", strings.Join(g.needs, "、"))
+		g.refresh()
+		return
+	}
+	g.begin("session")
+	ctx, cancel := context.WithCancel(context.Background())
+	g.cancel = cancel
+	app := g.app
+	app.onPhase = func(p string) { g.post(func() { g.setPhase(p) }) }
+	app.confirmSwitch = func(have, want string) bool {
+		q := "いまあるインスタンスの GPU は " + have + " です。\r\n選んでいる GPU は " + want + " です。\r\n\r\n" +
+			"いまのインスタンスを破棄して、" + want + " を新しく借りますか?\r\n" +
+			"(準備に数分かかります。「いいえ」を選ぶと何も変更しません)"
+		return ask(g, func() bool { return g.msgBox(g.hwnd, q, mbYesNo|mbQuestion|mbDefault2) == idYes })
+	}
+	go func() {
+		rc := app.session(ctx)
+		cancel()
+		g.post(func() {
+			done := g.closeWhenDone
+			g.closeWhenDone = false
+			g.finish()
+			// 130 は「途中でやめて、後始末(停止の確認)まで済んだ」ことを表す。
+			switch {
+			case done && (rc == 0 || rc == 130):
+				pDestroyWindow.Call(g.hwnd)
+			case rc != 0 && rc != 130 && rc != rcDeclined:
+				pFlashWindow.Call(g.hwnd, 1) // 正常に終わらなかったので、気づけるように知らせる
+			}
+		})
+	}()
+}
+
+func (g *gui) onStop() {
+	switch g.busy {
+	case "session":
+		if g.cancel != nil && !g.stopRequested {
+			g.stopRequested = true
+			g.app.say("「停止」が押されました")
+			g.cancel()
+			g.updateButtons()
+		}
+	case "":
+		g.begin("stop")
+		g.setStatus("GPU を停止しています…", "停止を確認するまでお待ちください")
+		app := g.app
+		go func() {
+			app.stop(context.Background(), stopOpts{})
+			g.post(g.finish)
+		}()
+	}
+}
+
+func (g *gui) onDestroy() {
+	if g.busy != "" {
+		return
+	}
+	q := "KataGo 用のインスタンスを、ディスクごと破棄します。\r\n\r\n" +
+		"KataGo 用のインスタンスの課金は完全に止まります。次回は新しく借りるので、準備に数分かかります。\r\n破棄しますか?"
+	if g.msgBox(g.hwnd, q, mbYesNo|mbWarning|mbDefault2) != idYes {
+		return
+	}
+	g.begin("destroy")
+	g.setStatus("インスタンスを破棄しています…", "破棄を確認するまでお待ちください")
+	app := g.app
+	go func() {
+		app.destroy(context.Background(), stopOpts{})
+		g.post(g.finish)
+	}()
+}
+
+func (g *gui) onSetup() {
+	if g.busy != "" {
+		return
+	}
+	if len(g.app.setupNeeds()) == 0 {
+		q := "初期設定は済んでいます。\r\n\r\nvast.ai の API キーを入れ直しますか?"
+		if g.msgBox(g.hwnd, q, mbYesNo|mbQuestion|mbDefault2) != idYes {
+			return
+		}
+		cfg := *g.app.cfg
+		cfg.APIKey = ""
+		g.setApp(&cfg)
+	}
+	g.runSetup()
+}
+
+func (g *gui) runSetup() {
+	// 初期設定は設定(API キーなど)を書き換えながら進むので、専用の App に切り替えてから始める。
+	cfg := *g.app.cfg
+	g.setApp(&cfg)
+	g.begin("setup")
+	g.setStatus("初期設定をしています…", "")
+	app := g.app
+	go func() {
+		ok := app.setup(context.Background(), guiSetupUI{g})
+		g.post(func() {
+			if ok && (g.getenv("VAST_API_KEY") != "" || g.getenv("VAST_API_KEY_FILE") != "") {
+				app.say("注意: 環境変数 VAST_API_KEY(または VAST_API_KEY_FILE)が設定されています。画面で保存したキーではなく、環境変数のキーが使われます")
+			}
+			g.busy = ""
+			if !app.keyRejected {
+				// このあとの表示と操作に使うキーを、ふだんと同じ優先順(環境変数 → 保存したキー)で決め直す。
+				// 入れ直しを取り消したときは、これで保存してあるキーに戻る。
+				// (キーが受け付けられなかった場合は読み直さず、初期設定が必要な状態のままにする)
+				g.reload(false)
+			}
+			g.finish()
+		})
+	}()
+}
+
+// guiSetupUI は初期設定からの問い合わせを、画面のスレッドで表示する。
+type guiSetupUI struct{ g *gui }
+
+func (u guiSetupUI) AskAPIKey(message string) (string, bool) {
+	type res struct {
+		s  string
+		ok bool
+	}
+	r := ask(u.g, func() res { s, ok := u.g.inputBox(message); return res{s, ok} })
+	return r.s, r.ok
+}
+
+func (u guiSetupUI) Confirm(message string) bool {
+	return ask(u.g, func() bool { return u.g.msgBox(u.g.hwnd, message, mbYesNo|mbQuestion) == idYes })
+}
+
+func (u guiSetupUI) Info(message string) {
+	ask(u.g, func() bool { u.g.msgBox(u.g.hwnd, message, mbOK|mbInfo); return true })
+}
+
+func (u guiSetupUI) PickFolder(message string) (string, bool) {
+	type res struct {
+		s  string
+		ok bool
+	}
+	r := ask(u.g, func() res {
+		if u.g.msgBox(u.g.hwnd, message, mbOKCancel|mbInfo) != idOK {
+			return res{}
+		}
+		s, ok := u.g.pickFolder("LizzieYzy のフォルダを選んでください")
+		return res{s, ok}
+	})
+	return r.s, r.ok
+}
+
+func (g *gui) pickFolder(title string) (string, bool) {
+	var display [260]uint16
+	bi := browseInfo{owner: g.hwnd, displayName: &display[0], title: u16(title),
+		flags: 0x0001 | 0x0010 | 0x0040 | 0x0200} // フォルダのみ・入力欄あり・新しい形・「新しいフォルダ」なし
+	pidl, _, _ := pSHBrowseForFolder.Call(uintptr(unsafe.Pointer(&bi)))
+	if pidl == 0 {
+		return "", false
+	}
+	defer pCoTaskMemFree.Call(pidl)
+	var path [1024]uint16
+	if r, _, _ := pSHGetPathFromIDList.Call(pidl, uintptr(unsafe.Pointer(&path[0]))); r == 0 {
+		return "", false
+	}
+	return syscall.UTF16ToString(path[:]), true
+}
+
+// inputBox は API キーの入力ウィンドウを開いて、閉じられるまで待つ。
+func (g *gui) inputBox(message string) (string, bool) {
+	const w, h = 520, 250
+	hInst, _, _ := pGetModuleHandle.Call(0)
+	var r winRect
+	pGetWindowRect.Call(g.hwnd, uintptr(unsafe.Pointer(&r)))
+	rc := winRect{0, 0, int32(g.px(w)), int32(g.px(h))}
+	pAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&rc)), wsDialog, 0, wsExDlgFrame)
+	dlg, _, _ := pCreateWindowEx.Call(wsExDlgFrame, uintptr(unsafe.Pointer(u16(inputClass))), uintptr(unsafe.Pointer(u16("vast.ai の API キー"))),
+		wsDialog, uintptr(r.left+int32(g.px(30))), uintptr(r.top+int32(g.px(60))), uintptr(rc.right-rc.left), uintptr(rc.bottom-rc.top), g.hwnd, 0, hInst, 0)
+	if dlg == 0 {
+		return "", false
+	}
+	in := &g.input
+	in.hwnd, in.done, in.ok, in.text = dlg, false, false, ""
+	g.control(dlg, "STATIC", message, ssNoPrefix, 0, 16, 14, w-32, 110, 0)
+	in.edit = g.control(dlg, "EDIT", "", wsTabStop|esAutoH|esPassword, wsExEdge, 16, 132, w-32, 26, 0)
+	g.control(dlg, "BUTTON", "OK", wsTabStop|bsDefault, 0, w-16-100-8-100, h-16-32, 100, 32, idOK)
+	g.control(dlg, "BUTTON", "キャンセル", wsTabStop, 0, w-16-100, h-16-32, 100, 32, idCancel)
+	g.control(dlg, "BUTTON", "キーのページを開く", wsTabStop, 0, 16, h-16-32, 170, 32, cKeyPage)
+
+	enable(g.hwnd, false)
+	pShowWindow.Call(dlg, 5)
+	pSetFocus.Call(in.edit)
+	var m winMsg
+	for !in.done {
+		ret, _, _ := pGetMessage.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
+		if int32(ret) <= 0 {
+			pPostQuitMessage.Call(m.wParam) // 終了の合図は外側の繰り返しに渡す
+			break
+		}
+		if ok, _, _ := pIsDialogMessage.Call(dlg, uintptr(unsafe.Pointer(&m))); ok != 0 {
+			continue
+		}
+		pTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
+		pDispatchMessage.Call(uintptr(unsafe.Pointer(&m)))
+	}
+	enable(g.hwnd, true)
+	pDestroyWindow.Call(dlg)
+	pSetForegroundWindow.Call(g.hwnd)
+	in.hwnd, in.edit = 0, 0
+	text, ok := in.text, in.ok
+	in.text = ""
+	return text, ok
+}
+
+func inputProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
+	g := theGUI
+	switch msg {
+	case wmCommand:
+		switch wp & 0xffff {
+		case idOK:
+			g.input.text, g.input.ok, g.input.done = getText(g.input.edit), true, true
+			return 0
+		case idCancel:
+			g.input.done = true
+			return 0
+		case cKeyPage:
+			openURL(hwnd, apiKeyPageURL)
+			return 0
+		}
+	case wmClose:
+		g.input.done = true
+		return 0
+	case wmRun:
+		g.drain()
+		return 0
+	}
+	r, _, _ := pDefWindowProc.Call(hwnd, uintptr(msg), wp, lp)
+	return r
+}
+
+// onClose は主ウィンドウを閉じようとしたときの処理。GPU を動かしたまま閉じない。
+func (g *gui) onClose() {
+	switch g.busy {
+	case "":
+		pDestroyWindow.Call(g.hwnd)
+	case "session":
+		if g.stopRequested || g.phase == phaseStopping {
+			g.closeWhenDone = true
+			g.msgBox(g.hwnd, "GPU を停止しています。\r\n停止を確認したら、このウィンドウは自動で閉じます。", mbOK|mbInfo)
+			return
+		}
+		q := "解析セッションの途中です。\r\n\r\nGPU を停止して終了しますか?\r\n(LizzieYzy が開いていれば、そのまま残ります)"
+		if g.msgBox(g.hwnd, q, mbYesNo|mbWarning|mbDefault2) == idYes && g.busy == "session" {
+			g.closeWhenDone = true
+			g.onStop()
+		}
+	default:
+		g.msgBox(g.hwnd, "処理の途中です。終わるまでお待ちください。", mbOK|mbInfo)
+	}
+}
+
+func mainProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
+	g := theGUI
+	switch msg {
+	case wmRun:
+		g.drain()
+		return 0
+	case wmCommand:
+		switch wp & 0xffff {
+		case cStart:
+			g.onStart()
+		case cStop:
+			g.onStop()
+		case cDestroy:
+			g.onDestroy()
+		case cSetup:
+			g.onSetup()
+		case cRefresh:
+			g.reload(false)
+			g.refresh()
+		case cSite:
+			openURL(hwnd, consoleURL)
+		case cGPU:
+			if (wp>>16)&0xffff == cbnSelChange {
+				g.onGPU()
+			}
+		}
+		return 0
+	case wmTimer:
+		if g.busy == "session" && g.phase != "" {
+			g.showPhase()
+		}
+		return 0
+	case wmClose:
+		g.onClose()
+		return 0
+	case wmQueryEndSession:
+		// ログオフ・シャットダウン: 後始末を最後まで行う時間が無いので、すぐ停止を要求する。
+		if g.busy == "session" {
+			g.app.emergency("stop", g.cancel)
+		}
+		return 1
+	case wmDestroy:
+		pPostQuitMessage.Call(0)
+		return 0
+	}
+	r, _, _ := pDefWindowProc.Call(hwnd, uintptr(msg), wp, lp)
+	return r
+}
+
+// setApp は、設定を差し替えた新しい App に切り替える(処理をしていないときだけ呼ぶ)。
+// 裏で動いている状態の確認などは、切り替える前の App を使い続けるので、互いに影響しない。
+func (g *gui) setApp(cfg *Config) {
+	g.app = &App{cfg: cfg, api: newAPI(cfg), out: g.app.out}
+}
+
+// reload は設定と API キーを読み直す。strict のときは、設定に誤りがあれば知らせて false を返す。
+func (g *gui) reload(strict bool) bool {
+	if g.busy != "" {
+		return false
+	}
+	cfg, warns, err := loadConfigMode(g.defDir, g.getenv, true)
+	if err != nil {
+		g.app.say("設定を読めません: %v", err)
+		return false
+	}
+	g.cfgBad = strings.Join(warns, " / ")
+	key, kerr := loadAPIKey(cfg.StateDir, g.getenv)
+	if kerr != nil && !errors.Is(kerr, errNoAPIKey) {
+		g.app.say("%v", kerr)
+	}
+	cfg.APIKey = key
+	g.setApp(cfg)
+	g.syncGPU()
+	if g.cfgBad != "" {
+		g.app.say("設定に誤りがあります: %s", g.cfgBad)
+		if strict {
+			g.msgBox(g.hwnd, "設定に誤りがあるため、解析を始められません。\r\n\r\n"+g.cfgBad+"\r\n\r\n設定ファイル: "+cfg.iniPath(), mbOK|mbError)
+			g.updateButtons()
+			return false
+		}
+	}
+	return true
+}
+
+func registerClass(name string, proc any, icon uintptr) {
+	hInst, _, _ := pGetModuleHandle.Call(0)
+	cursor, _, _ := pLoadCursor.Call(0, 32512) // 矢印
+	wc := wndClassEx{wndProc: syscall.NewCallback(proc), instance: hInst, icon: icon, iconSm: icon, cursor: cursor,
+		background: 15 + 1, className: u16(name)} // COLOR_3DFACE
+	wc.size = uint32(unsafe.Sizeof(wc))
+	pRegisterClassEx.Call(uintptr(unsafe.Pointer(&wc)))
+}
+
+func fatalBox(text string) int {
+	pMessageBox.Call(0, uintptr(unsafe.Pointer(u16(text))), uintptr(unsafe.Pointer(u16(appTitle))), mbOK|mbError)
+	return 1
+}
+
+// runGUI は操作用のウィンドウを開いて、閉じられるまで動く。戻り値は終了コード。
+func runGUI(getenv func(string) string) int {
+	runtime.LockOSThread()
+	if pSetDpiAwarenessCtx.Find() == nil {
+		pSetDpiAwarenessCtx.Call(^uintptr(1)) // システムの倍率に合わせる(-2)
+	} else {
+		pSetProcessDPIAware.Call()
+	}
+	pOleInitialize.Call(0)
+	icc := struct{ size, icc uint32 }{8, 0x4000} // 標準の部品
+	pInitCommonCtrl.Call(uintptr(unsafe.Pointer(&icc)))
+
+	defDir, err := defaultStateDir(getenv)
+	if err != nil {
+		return fatalBox(err.Error())
+	}
+	cfg, warns, err := loadConfigMode(defDir, getenv, true)
+	if err != nil {
+		return fatalBox("設定を読めません。\r\n\r\n" + err.Error())
+	}
+	if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
+		return fatalBox("フォルダを作れません。\r\n\r\n" + cfg.StateDir)
+	}
+
+	// 同じ設定フォルダを使うウィンドウは1つだけにする。すでにあれば、それを手前に出して終わる。
+	mname := "Local\\katago-gaas-" + keyStamp(strings.ToLower(cfg.StateDir))
+	if h, _, e := pCreateMutex.Call(0, 0, uintptr(unsafe.Pointer(u16(mname)))); h != 0 && e == syscall.Errno(183) {
+		if w, _, _ := pFindWindow.Call(uintptr(unsafe.Pointer(u16(mainClass))), 0); w != 0 {
+			pShowWindow.Call(w, 9)
+			pSetForegroundWindow.Call(w)
+		}
+		return 0
+	}
+
+	g := &gui{getenv: getenv, defDir: defDir, cfgBad: strings.Join(warns, " / "), scale: 1}
+	theGUI = g
+	if pGetDpiForSystem.Find() == nil {
+		if d, _, _ := pGetDpiForSystem.Call(); d >= 96 {
+			g.scale = float64(d) / 96
+		}
+	}
+
+	// 文字: Windows の標準の文字と、その大きい太字(状態の表示用)
+	ncm := nonClientMetrics{}
+	ncm.size = uint32(unsafe.Sizeof(ncm))
+	if r, _, _ := pSystemParametersInf.Call(0x0029, uintptr(ncm.size), uintptr(unsafe.Pointer(&ncm)), 0); r != 0 {
+		lf := ncm.messageFont
+		g.font, _, _ = pCreateFontIndirect.Call(uintptr(unsafe.Pointer(&lf)))
+		lf.height = lf.height * 14 / 10
+		lf.weight = 700
+		g.bigFont, _, _ = pCreateFontIndirect.Call(uintptr(unsafe.Pointer(&lf)))
+	}
+
+	var icon uintptr
+	if exe, err := os.Executable(); err == nil {
+		pExtractIconEx.Call(uintptr(unsafe.Pointer(u16(exe))), 0, uintptr(unsafe.Pointer(&icon)), 0, 1)
+	}
+	registerClass(mainClass, mainProc, icon)
+	registerClass(inputClass, inputProc, icon)
+
+	const cw, ch = 620, 486
+	rc := winRect{0, 0, int32(g.px(cw)), int32(g.px(ch))}
+	pAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&rc)), wsMainWindow, 0, 0)
+	ww, wh := rc.right-rc.left, rc.bottom-rc.top
+	sw, _, _ := pGetSystemMetrics.Call(0)
+	sh, _, _ := pGetSystemMetrics.Call(1)
+	x, y := (int32(sw)-ww)/2, (int32(sh)-wh)/3
+	if x < 0 {
+		x = 0
+	}
+	if y < 0 {
+		y = 0
+	}
+	hInst, _, _ := pGetModuleHandle.Call(0)
+	g.hwnd, _, _ = pCreateWindowEx.Call(0, uintptr(unsafe.Pointer(u16(mainClass))), uintptr(unsafe.Pointer(u16(appTitle))),
+		wsMainWindow, uintptr(x), uintptr(y), uintptr(ww), uintptr(wh), 0, 0, hInst, 0)
+	if g.hwnd == 0 {
+		return fatalBox("ウィンドウを作れませんでした。")
+	}
+	if icon != 0 {
+		pSendMessage.Call(g.hwnd, wmSetIcon, 1, icon)
+		pSendMessage.Call(g.hwnd, wmSetIcon, 0, icon)
+	}
+
+	const m, iw = 16, cw - 32
+	g.hStatus = g.control(g.hwnd, "STATIC", "", ssNoPrefix, 0, m, 14, iw, 30, 0)
+	pSendMessage.Call(g.hStatus, wmSetFont, g.bigFont, 1)
+	g.hDetail = g.control(g.hwnd, "STATIC", "", ssNoPrefix, 0, m, 48, iw, 22, 0)
+	g.hStart = g.control(g.hwnd, "BUTTON", "起動", wsTabStop|bsDefault, 0, m, 82, 220, 44, cStart)
+	g.hStop = g.control(g.hwnd, "BUTTON", "停止", wsTabStop, 0, m+230, 82, 174, 44, cStop)
+	g.hDestroy = g.control(g.hwnd, "BUTTON", "破棄", wsTabStop, 0, m+414, 82, 174, 44, cDestroy)
+	g.control(g.hwnd, "STATIC", "借りる GPU:", ssNoPrefix, 0, m, 142, 76, 22, 0)
+	// 高さには、開いたときの一覧の分を含める
+	g.hGPU = g.control(g.hwnd, "COMBOBOX", "", wsTabStop|wsVScroll|cbsDropDownList, 0, m+78, 138, 150, 200, cGPU)
+	g.hGPUHint = g.control(g.hwnd, "STATIC", "", ssNoPrefix, 0, m+240, 142, iw-240, 22, 0)
+	g.hLog = g.control(g.hwnd, "EDIT", "", wsTabStop|wsVScroll|esMultiline|esReadOnly|esAutoV, wsExEdge, m, 174, iw, 256, 0)
+	pSendMessage.Call(g.hLog, emSetLimit, 0, 0)
+	g.hSetup = g.control(g.hwnd, "BUTTON", "初期設定", wsTabStop, 0, m, 442, 120, 30, cSetup)
+	g.hRefresh = g.control(g.hwnd, "BUTTON", "状態を更新", wsTabStop, 0, m+130, 442, 120, 30, cRefresh)
+	g.hSite = g.control(g.hwnd, "BUTTON", "vast.ai の管理画面", wsTabStop, 0, m+260, 442, 170, 30, cSite)
+	g.control(g.hwnd, "STATIC", "v"+version, ssNoPrefix|0x0002, 0, m+440, 448, iw-440, 20, 0) // 右寄せ
+
+	out := &Out{w: &guiWriter{g: g}}
+	if f := openLog(cfg.logPath()); f != nil {
+		defer f.Close()
+		out.log = f
+		fmt.Fprintf(f, "%s --- window\n", time.Now().Format("2006-01-02 15:04:05"))
+	}
+	key, kerr := loadAPIKey(cfg.StateDir, getenv)
+	cfg.APIKey = key
+	g.app = &App{cfg: cfg, api: newAPI(cfg), out: out}
+	if kerr != nil && !errors.Is(kerr, errNoAPIKey) {
+		g.app.say("%v", kerr)
+	}
+	if g.cfgBad != "" {
+		g.app.say("設定に誤りがあります(その項目は既定値で動きます。直すまで解析は始められません): %s", g.cfgBad)
+		g.app.say("設定ファイル: %s", cfg.iniPath())
+	}
+	g.syncGPU()
+
+	pSetTimer.Call(g.hwnd, 1, 1000, 0)
+	pShowWindow.Call(g.hwnd, 5)
+	pUpdateWindow.Call(g.hwnd)
+	pSetFocus.Call(g.hStart)
+	g.refresh()
+
+	var msg winMsg
+	for {
+		ret, _, _ := pGetMessage.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
+		if int32(ret) <= 0 {
+			break
+		}
+		if ok, _, _ := pIsDialogMessage.Call(g.hwnd, uintptr(unsafe.Pointer(&msg))); ok != 0 {
+			continue
+		}
+		pTranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
+		pDispatchMessage.Call(uintptr(unsafe.Pointer(&msg)))
+	}
+	return 0
+}
