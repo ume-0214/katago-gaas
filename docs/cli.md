@@ -1,39 +1,39 @@
-# コマンドライン
+# Command line
 
-初期設定を済ませた後は、コマンドプロンプトからも使えます。
+After completing initial setup, you can also use katago-gaas from Command Prompt.
 
-| コマンド | 動作 |
+| Command | What it does |
 |---|---|
-| `katago-gaas.exe` | 操作用のウィンドウを開きます。 |
-| `katago-gaas.exe session` | GPU を用意して LizzieYzy を起動します。LizzieYzy を閉じると GPU を停止します。 |
-| `katago-gaas.exe start` | GPU と KataGo を使える状態にします。LizzieYzy は起動しません。 |
-| `katago-gaas.exe stop` | GPU を停止し、停止したことを確認します。KataGo とモデルは残します。停止を確認できない場合は、課金が続くのを防ぐために破棄を試みます。 |
-| `katago-gaas.exe destroy [ID ...]` | 指定した ID のインスタンスだけをディスクごと破棄し、破棄を確認します。ID を付けなければ、KataGo 用のインスタンスをすべて破棄します。 |
-| `katago-gaas.exe status` | インスタンスの ID、状態、残高を表示します。KataGo 用が複数ある場合は、GPU の種類も表示します。 |
-| `katago-gaas.exe version` | バージョンを表示します。 |
+| `katago-gaas.exe` | Opens the main window. |
+| `katago-gaas.exe session` | Sets up the GPU and starts LizzieYzy. Stops the GPU when you close LizzieYzy. |
+| `katago-gaas.exe start` | Gets the GPU and KataGo ready to use without starting LizzieYzy. |
+| `katago-gaas.exe stop` | Stops the GPU and confirms that the instance has stopped. Keeps KataGo and the model. If katago-gaas cannot confirm that the instance has stopped, it tries to destroy the instance to prevent further charges. |
+| `katago-gaas.exe destroy [ID ...]` | Destroys only the instances with the specified IDs, including their disks, and confirms that they have been destroyed. If you omit the IDs, it destroys all KataGo instances. |
+| `katago-gaas.exe status` | Displays the instance ID, status, and account balance. If you have multiple KataGo instances, it also displays their GPU models. |
+| `katago-gaas.exe version` | Displays the version. |
 
-状態を確認する例です。
+To check the status, run the following command.
 
 ```bat
 katago-gaas.exe status
 ```
 
-**`start` は準備ができると GPU を動かしたまま終了します。** 使い終わったら `stop` または `destroy` を実行してください。
+**Once setup is complete, `start` exits and leaves the GPU running.** Run `stop` or `destroy` when you finish using the GPU.
 
-`session` と `start` の実行中に Ctrl+C を押すと、中断して後始末をします。後始末が終わるまで待ってください。
+Pressing Ctrl+C while `session` or `start` is running interrupts the command and starts cleanup. Wait for cleanup to finish.
 
-vast.ai に再開を要求した後は、Ctrl+C を押しても応答を最大 30 秒待ちます。再開を断られたことを見逃さないためです。
+After sending a resume request to vast.ai, katago-gaas waits up to 30 seconds for a response even if you press Ctrl+C. This ensures that it does not miss a rejection.
 
-## サービスの指定
+## Specify a provider
 
-ウィンドウで選んだサービスは `katago-gaas.ini` の `SERVICE` に保存されます。コマンドラインでもその設定を使います。既定は `vastai` です。
+katago-gaas saves the provider you select in the window as `SERVICE` in `katago-gaas.ini`. The command line uses the same setting. The default is `vastai`.
 
-| 項目 | vast.ai | RunPod |
+| Setting | vast.ai | RunPod |
 |---|---|---|
-| 設定ファイル | `SERVICE=vastai` | `SERVICE=runpod` |
-| コマンドプロンプトでの指定 | `set SERVICE=vastai` | `set SERVICE=runpod` |
+| Configuration file | `SERVICE=vastai` | `SERVICE=runpod` |
+| Command Prompt | `set SERVICE=vastai` | `set SERVICE=runpod` |
 
-RunPod で RTX 4090 を使う例です。
+This example uses an RTX 4090 on RunPod.
 
 ```bat
 set SERVICE=runpod
@@ -42,18 +42,18 @@ katago-gaas.exe status
 katago-gaas.exe session
 ```
 
-このコマンドプロンプトで指定した値を取り消すには、次のように実行します。
+To clear the values you set in this Command Prompt window, run the following commands.
 
 ```bat
 set SERVICE=
 set GPU=
 ```
 
-`stop` と `destroy` の対象は、選んだサービスにある KataGo 用のインスタンスです。サービスを切り替えても、切り替える前のインスタンスは停止も破棄もされません。
+`stop` and `destroy` apply to KataGo instances on the selected provider. Switching providers leaves instances on the previous provider unchanged. It does not stop or destroy them.
 
-どのコマンドも、終わりに、もう一方のサービスに KataGo 用のインスタンスが残っていないかを調べ、残っていれば注意を表示します。API キーを設定していないサービスは調べません。API キーを設定しているのに調べられなかった場合は、確認できなかったことを表示します。
+At the end of each command, katago-gaas checks for any remaining KataGo instances on the other provider and displays a warning if it finds any. It skips providers for which you have not set an API key. If you have set an API key but the check fails, katago-gaas displays a message saying it could not complete the check.
 
-両方のサービスを使った場合に、それぞれの状態を確認する例です。
+If you have used both providers, you can check the status of each as shown below.
 
 ```bat
 set SERVICE=vastai
@@ -63,60 +63,73 @@ katago-gaas.exe status
 set SERVICE=
 ```
 
-## GPU を切り替える
+## Switch GPUs
 
-コマンドラインで、借りる GPU の種類を切り替える方法です。いまの RTX 3090 から RTX 4090 に切り替える例で説明します。ウィンドウで操作する場合は、[GPU を切り替える](usage.md#gpu-を切り替える)をご覧ください。
+This section explains how to switch the GPU model you rent from the command line. The examples show how to switch from your current RTX 3090 to an RTX 4090. For instructions on using the window, see [Switch GPUs](usage.md#switch-gpus).
 
-借りる GPU の種類は、設定ファイルまたは環境変数の `GPU` に `RTX 3090` / `RTX 4090` / `RTX 5090` のどれかを指定します。
+To specify the GPU model to rent, set `GPU` in the configuration file or as an environment variable to `RTX 3090`, `RTX 4090`, or `RTX 5090`.
 
-### 予備を使わない場合（既定）
+### Default behavior without spare instances
 
-KataGo 用の RTX 3090 のインスタンスが残っている状態で、RTX 4090 を指定して起動します。
+While you still have a KataGo instance with an RTX 3090, select an RTX 4090 and start a session.
 
 ```bat
 set GPU=RTX 4090
 katago-gaas.exe session
 ```
 
-いまあるインスタンスの GPU と指定した GPU の種類が違うと、ウィンドウでは切り替えるかどうかの確認画面が出ます。`start` と `session` では確認できないため、何も変更せずに終了コード 4 で終わります。
+If the existing instance has a different GPU model from the one you selected, the window displays a confirmation dialog asking whether to switch. The `start` and `session` commands cannot ask for confirmation, so they exit with exit code 4 without making any changes.
 
-表示例です（抜粋）。
+Here is an excerpt from the output.
 
 ```text
 [katago-gaas] いまあるインスタンス abcd1234efgh56 の GPU は RTX 3090 です(選んでいる GPU: RTX 4090)
 [katago-gaas] 何も変更していません。GPU を切り替えるには、「破棄」を実行してから、もう一度起動してください。いまの GPU を使うには、GPU の選択を RTX 3090 に戻してください
 ```
 
-| インスタンスの状態 | 終了後の状態 |
-|---|---|
-| 停止中 | 停止したまま残ります。 |
-| 動作中 | **動いたままで、GPU の課金が続きます。** 使わないときは `katago-gaas.exe stop` を実行してください。 |
+In English:
 
-動作中の場合は、次の注意も表示されます。
+```text
+[katago-gaas] The current instance abcd1234efgh56 uses an RTX 3090 (selected GPU: RTX 4090).
+[katago-gaas] No changes were made. To switch GPUs, run Destroy and start again. To use the current GPU, change your GPU selection back to RTX 3090.
+```
+
+| Instance status | Status after the command exits |
+|---|---|
+| Stopped | The instance remains stopped. |
+| Running | **The instance keeps running, and GPU charges continue.** Run `katago-gaas.exe stop` when you are not using it. |
+
+If the instance is running, katago-gaas also displays the following warning.
 
 ```text
 [katago-gaas] 【注意】インスタンス abcd1234efgh56 は動いたままで、GPU の課金が続いています。使わないときは「停止」を実行してください
 ```
 
-RTX 4090 に切り替えるには、いまのインスタンスを破棄してから、もう一度 `start` または `session` を実行します。破棄すると、KataGo とモデルの準備からやり直します。
+In English:
+
+```text
+[katago-gaas] Caution — Instance abcd1234efgh56 is still running, and GPU charges continue. Run Stop when you are not using it.
+```
+
+To switch to an RTX 4090, destroy the current instance and run `start` or `session` again. After destruction, katago-gaas must set up KataGo and the model again.
 
 ```bat
 katago-gaas.exe destroy
 katago-gaas.exe session
 ```
 
-切り替えをやめて RTX 3090 を使うには、`GPU` の指定を元に戻してから、もう一度実行します。
+To cancel the switch and use the RTX 3090, restore the previous `GPU` setting and run the command again.
 
 ```bat
 set GPU=RTX 3090
 katago-gaas.exe session
 ```
 
-### 予備のインスタンスを使う場合
+### Switch with spare instances enabled
 
-どちらのサービスでも、[予備のインスタンスを使う](usage.md#予備のインスタンスを使う)場合（`USE_SPARES=1`）は、GPU の種類が違っても終了コード 4 では終わりません。いまのインスタンスを破棄する必要はありません。
+On either provider, if you [use spare instances](usage.md#use-spare-instances) (`USE_SPARES=1`), a GPU model mismatch does not cause the command to exit with exit code 4. You do not need to destroy the current instance.
 
-RTX 3090 のインスタンスが残っている状態で、RTX 4090 を指定して起動する例です。
+This example selects an RTX 4090 and starts a session while you still have an instance with an RTX 3090.
 
 ```bat
 set USE_SPARES=1
@@ -124,91 +137,106 @@ set GPU=RTX 4090
 katago-gaas.exe session
 ```
 
-| RTX 3090 のインスタンスの状態 | 起動時の動作 |
+| RTX 3090 instance status | What happens at startup |
 |---|---|
-| 停止中 | RTX 3090 を停止したまま残し、RTX 4090 の再開を試みます。RTX 4090 のインスタンスがなければ、新しく借ります。 |
-| 動作中 | RTX 4090 を指定していても、動作中の RTX 3090 をそのまま使います。 |
+| Stopped | katago-gaas leaves the RTX 3090 stopped and tries to resume an RTX 4090 instance. If you have no RTX 4090 instance, it rents a new one. |
+| Running | katago-gaas uses the running RTX 3090 even though you selected an RTX 4090. |
 
-指定した GPU の再開を断られたら、停止中のほかのインスタンスを、GPU の種類を問わず、1 時間あたりの料金の安い順に試します。この例では RTX 3090 を試します。RTX 5090 も残していれば、それも試します。どれも断られたら、指定した GPU を新しく借ります。
+If the provider rejects the resume request for the selected GPU, katago-gaas tries the other stopped instances in order of increasing hourly cost, regardless of GPU model. In this example, it tries the RTX 3090. If you also have an RTX 5090, it tries that as well. If the provider rejects all resume requests, katago-gaas rents a new instance with the selected GPU.
 
-| サービス | 再開を断られたインスタンスの扱い |
+| Provider | What happens to an instance after a rejected resume request |
 |---|---|
-| vast.ai | 次を試す前に破棄します。破棄を確認できなければ、ほかの再開も借り直しもせず、終了コード 1 で終わります。 |
-| RunPod | 停止中のまま残します。同じ種類の GPU を新しく借りて準備が終わったときだけ、古いものを破棄します。 |
+| vast.ai | katago-gaas destroys the instance before trying the next one. If it cannot confirm that the instance has been destroyed, it exits with exit code 1 without trying to resume another instance or rent a replacement instance. |
+| RunPod | katago-gaas leaves the instance stopped. It destroys the old instance only after renting a new instance with the same GPU model and completing setup. |
 
-動作中の場合の表示例です（抜粋）。
+Here is an excerpt from the output when the instance is running.
 
 ```text
 [katago-gaas] 動作中のインスタンス abcd1234efgh56 の GPU は RTX 3090 です(選んでいる GPU: RTX 4090)。切り替えるには、「停止」を実行してから起動してください
 ```
 
-RTX 4090 に切り替えるには、先に `stop` を実行してから、もう一度 `start` または `session` を実行します。
+In English:
+
+```text
+[katago-gaas] The running instance abcd1234efgh56 uses an RTX 3090 (selected GPU: RTX 4090). To switch GPUs, run Stop and start again.
+```
+
+To switch to an RTX 4090, run `stop` first, then run `start` or `session` again.
 
 ```bat
 katago-gaas.exe stop
 katago-gaas.exe session
 ```
 
-## 破棄するインスタンスを選ぶ
+## Choose which instances to destroy
 
-`status` で、破棄したいインスタンスの ID を確かめます。RunPod で 2 台とも停止中の例です（抜粋）。
+Run `status` to check the IDs of the instances you want to destroy. The following excerpt shows 2 stopped instances on RunPod.
 
 ```text
 [katago-gaas] インスタンス abcd1234efgh56: 停止中(RTX 4090。GPU の課金なし。ディスク料金 月 $2.00)
 [katago-gaas] インスタンス wxyz5678ijkl90: 停止中(RTX 5090。GPU の課金なし。ディスク料金 月 $2.00)
 ```
 
-RTX 4090 を残し、RTX 5090 だけを破棄する例です。
+In English:
+
+```text
+[katago-gaas] Instance abcd1234efgh56: Stopped (RTX 4090. No GPU charges. Disk charges $2.00/month.)
+[katago-gaas] Instance wxyz5678ijkl90: Stopped (RTX 5090. No GPU charges. Disk charges $2.00/month.)
+```
+
+This example keeps the RTX 4090 and destroys only the RTX 5090.
 
 ```bat
 katago-gaas.exe destroy wxyz5678ijkl90
 ```
 
-複数の ID は空白で区切ります。**ID を付けないと、選んだサービスの KataGo 用のインスタンスをすべて破棄します。**
+Separate multiple IDs with spaces. **If you omit the IDs, katago-gaas destroys all KataGo instances on the selected provider.**
 
-| ID を指定したとき | 動作 |
+| When you specify IDs | What happens |
 |---|---|
-| 指定した ID が KataGo 用のインスタンスの中にない | その ID のものには触れず、終了コード 1 で終わります。ほかに正しい ID も指定していれば、そちらは破棄します。 |
-| 起動やほかの破棄が進行中で、選んで破棄できない | 何も破棄せず、終了コード 1 で終わります。操作が終わってから、もう一度実行してください。 |
+| A specified ID does not match any KataGo instance | katago-gaas leaves the instance with that ID untouched and exits with exit code 1. If you also specify valid IDs, it destroys those instances. |
+| A start or another destroy operation is in progress, preventing you from destroying individual instances | katago-gaas exits with exit code 1 without destroying anything. Wait for the operation to finish and run the command again. |
 
-ほかの操作と重なったときの表示です（抜粋）。
+Here is an excerpt from the message displayed when another operation is in progress.
 
 > ほかの操作(起動や破棄)が進行中のため、インスタンスを選んで破棄することはできません(何も破棄していません)。
+>
+> *Another start or destroy operation is in progress. Cannot destroy individual instances. No instances were destroyed.*
 
-ID を付けない場合は、進行中の起動を取りやめさせて、すべて破棄します。
+If you omit the IDs, katago-gaas cancels any startup process in progress and destroys all KataGo instances.
 
-## 環境変数による設定
+## Configure settings with environment variables
 
-`katago-gaas.ini` の各項目は、同じ名前の環境変数でも指定できます。環境変数の値が設定ファイルより優先されます。
+You can also specify each setting in `katago-gaas.ini` using an environment variable with the same name. Environment variables take precedence over the configuration file.
 
-| 環境変数 | 用途 |
+| Environment variable | Purpose |
 |---|---|
-| `SERVICE` | `vastai` または `runpod` を指定します。 |
-| `GPU` | `RTX 3090` / `RTX 4090` / `RTX 5090` のどれかを指定します。 |
-| `USE_SPARES` | どちらのサービスでも、予備を使う場合は `1`、使わない場合は `0`（既定）を指定します。 |
-| `KATAGO_GAAS_HOME` | SSH のファイルなどの配置の基準になるホームフォルダを指定します。 |
-| `KATAGO_GAAS_STATE_DIR` | 設定、ログ、ロックファイルなどを置くフォルダを指定します。 |
+| `SERVICE` | Set to `vastai` or `runpod`. |
+| `GPU` | Set to `RTX 3090`, `RTX 4090`, or `RTX 5090`. |
+| `USE_SPARES` | On either provider, set to `1` to use spare instances or `0` (default) to disable them. |
+| `KATAGO_GAAS_HOME` | Specifies the home folder used as the base location for SSH files and other files. |
+| `KATAGO_GAAS_STATE_DIR` | Specifies the folder for settings, logs, lock files, and other files. |
 
-サービスごとの環境変数は次のとおりです。
+The following environment variables are specific to each provider.
 
-| 用途 | vast.ai | RunPod |
+| Purpose | vast.ai | RunPod |
 |---|---|---|
-| API キーを直接指定 | `VAST_API_KEY` | `RUNPOD_API_KEY` |
-| API キーを記載したファイルを指定 | `VAST_API_KEY_FILE` | `RUNPOD_API_KEY_FILE` |
-| API の接続先を指定 | `VAST_API_BASE` | `RUNPOD_API_BASE` |
-| API の接続先の既定値 | `https://console.vast.ai/api` | `https://api.runpod.io` |
+| Specify the API key directly | `VAST_API_KEY` | `RUNPOD_API_KEY` |
+| Specify a file containing the API key | `VAST_API_KEY_FILE` | `RUNPOD_API_KEY_FILE` |
+| Specify the API endpoint | `VAST_API_BASE` | `RUNPOD_API_BASE` |
+| Default API endpoint | `https://console.vast.ai/api` | `https://api.runpod.io` |
 
-API キーは、サービスごとに次の順で探します。
+katago-gaas looks for each provider's API key in the following order.
 
-| 優先順 | vast.ai | RunPod |
+| Priority | vast.ai | RunPod |
 |---|---|---|
-| 1 | 環境変数 `VAST_API_KEY` | 環境変数 `RUNPOD_API_KEY` |
-| 2 | `VAST_API_KEY_FILE` が指すファイル | `RUNPOD_API_KEY_FILE` が指すファイル |
-| 3 | 初期設定で保存した `api_key.dat` | 初期設定で保存した `api_key_runpod.dat` |
+| 1 | `VAST_API_KEY` environment variable | `RUNPOD_API_KEY` environment variable |
+| 2 | File specified by `VAST_API_KEY_FILE` | File specified by `RUNPOD_API_KEY_FILE` |
+| 3 | `api_key.dat` saved during initial setup | `api_key_runpod.dat` saved during initial setup |
 | 4 | `%USERPROFILE%\.config\vastai\vast_api_key` | `%USERPROFILE%\.config\runpod\api_key` |
 
-初期設定で保存したキーがあるのに復号できない場合は、別の場所のキーで代用しません。
+If a key saved during initial setup exists but katago-gaas cannot decrypt it, katago-gaas does not use a key from another location.
 
-環境変数でキーやキーのファイルを指定している場合は、ウィンドウで API キーを入れ直しても環境変数の指定が優先されます。
+If you specify a key or key file using an environment variable, that setting takes precedence even if you enter the API key again in the window.
 
-サービスごとの既定値、料金の単位、そのほかの項目は[設定](settings.md)をご覧ください。
+For provider-specific defaults, pricing units, and other settings, see [Settings](settings.md).

@@ -1,60 +1,64 @@
-# 停止と破棄の確認
+# How katago-gaas confirms stop and destroy operations
 
-PC 側で、GPU の停止と破棄を確かめる手順です。
+This page describes how your PC confirms that the GPU has stopped or the instance has been destroyed.
 
-## 停止済みと判定する条件
+## How katago-gaas determines whether an instance has stopped
 
 | vast.ai | RunPod |
 |---|---|
-| `actual_status` が `exited` で、かつ `intended_status` が `stopped` | `status` が `EXITED` |
+| `actual_status` is `exited` and `intended_status` is `stopped` | `status` is `EXITED` |
 
-RunPod の `EXITED` は、プログラムの中で vast.ai と共通の次の状態に読み替えます。
+Internally, katago-gaas maps RunPod's `EXITED` status to the same status values it uses for vast.ai.
 
 ```text
 actual_status   = exited
 intended_status = stopped
 ```
 
-インスタンスが一覧から消えている場合も、停止確認の対象は残っていないと判断します。
+If the instance has disappeared from the list, katago-gaas also considers that there is no remaining instance to check for a stop.
 
-RunPod の `TERMINATED` は破棄済みとして扱います。
+katago-gaas treats RunPod's `TERMINATED` status as destroyed.
 
-## 停止と破棄の手順
+## Steps to stop or destroy an instance
 
-1. 停止を要求し、約 20 秒ごとに出し直しながら、最大 150 秒を目安に停止を確認します。
-2. 停止を確認できなければ、最大 6 回、破棄を試みます。
-3. 破棄の API が成功を返した場合も、一覧から対象の ID が消えたことを確認します。
+1. katago-gaas requests a stop and checks whether the instance has stopped for up to about 150 seconds, resending the request about every 20 seconds.
+2. If it cannot confirm that the instance has stopped, it tries to destroy it up to 6 times.
+3. Even if the destroy API returns success, katago-gaas checks that the target ID has disappeared from the instance list.
 
-「停止」と `stop` は、停止済みのものを除き、1 台ずつこの手順で処理します。
+Both **Stop** (停止) and `stop` follow this procedure one instance at a time, skipping instances that have already stopped.
 
-解析セッションの終了時に、この処理で全台の停止を確認できなかった場合は、もう一度一覧を取得します。停止していないものだけを破棄の対象にします。停止を確認できているものは、予備の設定やサービスにかかわらず残します。
+At the end of an analysis session, if this procedure fails to confirm that all instances have stopped, katago-gaas retrieves the instance list again. It targets only instances that have not stopped for destruction. It keeps all instances confirmed as stopped, regardless of the spare instance setting or provider.
 
 > 停止を確認できなかったため、停止していないインスタンスがあれば破棄します。
+>
+> *Could not confirm that all instances stopped. Destroying any instances that have not stopped.*
 
-## vast.ai で再開を断られたとき
+## What happens when vast.ai rejects a resume request
 
-停止中でも再開の要求が順番待ちに残ります。GPU が空くとひとりでに起動して課金が始まるため、予備の設定にかかわらずその場で破棄します。
+The resume request remains queued even while the instance is stopped. When a GPU becomes available, the instance starts automatically and charges begin. To prevent this, katago-gaas immediately destroys the instance regardless of the spare instance setting.
 
-破棄を確認できなければ、ほかの予備の再開も借り直しもせず、終了コード 1 で終わります。後始末の `cleanup` では停止を要求せず、もう一度破棄を試みます。
+If katago-gaas cannot confirm that the instance has been destroyed, it exits with exit code 1 without trying to resume another spare instance or rent a replacement instance. During cleanup, `cleanup` skips the stop request and tries to destroy the instance again.
 
 > 再開を断られたインスタンス 12345678 は、後からひとりでに起動することがあるので破棄します
+>
+> *Destroying instance 12345678 because its resume request was rejected and it may start automatically later.*
 
-## 起動処理と停止・破棄が重なったとき
+## Stop and destroy requests during startup
 
-「停止」と、ID を付けない破棄（画面ですべて選んだ場合を含みます）は、次の順に処理します。
+**Stop** and destroy requests without IDs (including when you select all instances in the window) follow these steps.
 
-1. `.cancel` で起動処理に中止を知らせ、対象の停止または破棄を試みます。
-2. 起動処理が進行中なら、その終了を待ちます。
-3. 入れ違いで動き出したものも含めて、停止または破棄をもう一度試み、最後に一覧で確認します。
+1. katago-gaas uses `.cancel` to signal the startup process to cancel and tries to stop or destroy the target instances.
+2. If startup is in progress, it waits for the startup process to finish.
+3. It tries to stop or destroy the instances again, including any that started in the meantime, and checks the instance list one last time.
 
-ID を指定した破棄（画面で一部だけ選んだ場合を含みます）は、`.cancel` を書きません。
+Destroy requests with specific IDs (including when you select only some instances in the window) do not write `.cancel`.
 
-1. `.start.lock` を取得します。取得できなければ何も破棄せず、終了コード 1 を返します。
-2. 同じラベルで、指定した ID に一致するものだけを破棄します。
-3. 一覧から対象の ID が消えたことを確認してから、ロックを解放します。
+1. katago-gaas acquires `.start.lock`. If it cannot acquire the lock, it destroys nothing and returns exit code 1.
+2. It destroys only instances with the same label and one of the specified IDs.
+3. It checks that the target IDs have disappeared from the instance list, then releases the lock.
 
-コマンドの実行中にウィンドウを閉じ、別プロセスに破棄を引き継ぐときは、指定した ID も引き継ぎます。引き継ぎ先では、ロックの取得を最大 60 秒待ちます。
+If you close the window while a command is running and katago-gaas hands the destroy operation over to another process, it passes along the specified IDs. The new process waits up to 60 seconds to acquire the lock.
 
-## ログオフやシャットダウンの通知を受けたとき
+## How katago-gaas handles Windows sign-out and shutdown
 
-使用中のインスタンスに停止を要求し、後始末を別プロセスに引き継ぐことを試みます。この場合の停止確認は未検証です。
+katago-gaas requests a stop for the instance in use and tries to hand cleanup over to another process. Stop confirmation in this situation remains untested.

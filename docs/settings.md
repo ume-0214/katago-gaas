@@ -1,20 +1,20 @@
-# 設定
+# Settings
 
-設定を変えたい場合は、次のファイルをメモ帳などで開きます。
+To change settings, open the following file in Notepad or another text editor.
 
 ```text
 %LOCALAPPDATA%\katago-gaas\katago-gaas.ini
 ```
 
-`%LOCALAPPDATA%\katago-gaas` をエクスプローラーのアドレス欄に貼り付けると、設定のフォルダを開けます。
+To open the settings folder, paste `%LOCALAPPDATA%\katago-gaas` into the File Explorer address bar.
 
-- 設定ファイルがなければ、`katago-gaas.ini` という名前で作ります。
-- 変更したい項目だけを書いてください。
-- 初期設定で保存された項目がある場合は、その行を残してください。
+- If the configuration file does not exist, create a file named `katago-gaas.ini`.
+- Enter only the settings you want to change.
+- Keep any lines saved during initial setup.
 
-## 設定例
+## Example settings
 
-RunPod の RTX 4090 を使い、GPU を使わない状態が 20 分続いたら停止する例です。
+This example uses an RTX 4090 on RunPod and stops the instance after 20 minutes of GPU inactivity.
 
 ```ini
 SERVICE=runpod
@@ -22,89 +22,89 @@ GPU=RTX 4090
 IDLE_LIMIT_MIN=20
 ```
 
-vast.ai で、GPU の料金を 1 時間あたり 0.25 ドルまでとする例です。
+This example sets the maximum hourly GPU rate on vast.ai to $0.25.
 
 ```ini
 SERVICE=vastai
 MAX_PRICE=0.25
 ```
 
-保存したら、katago-gaas の「状態を更新」を押します。
+After saving the file, click **Refresh status** (状態を更新) in katago-gaas.
 
-| 場合 | 料金の上限の扱い |
+| Situation | How the maximum rate applies |
 |---|---|
-| 新しく借りるマシンを探す | 検索条件に使います。 |
-| すでにあるインスタンスを再開する | 適用されません。 |
+| Searching for a machine for a new rental | Used as a search criterion. |
+| Resuming an existing instance | Does not apply. |
 
-上限を下げて、その条件で借り直したい場合は、いまのインスタンスを破棄してから始めてください。
+If you lower the maximum rate and want to rent a replacement instance at the new rate limit, destroy the current instance before you start.
 
-## サービスの指定
+## Specify a provider
 
-| 項目 | vast.ai | RunPod |
+| Item | vast.ai | RunPod |
 |---|---|---|
-| 設定 | `SERVICE=vastai` | `SERVICE=runpod` |
-| ウィンドウの表示 | vast.ai | RunPod |
+| Setting | `SERVICE=vastai` | `SERVICE=runpod` |
+| Display in the window | **vast.ai** | **RunPod** |
 
-`SERVICE` の既定値は `vastai` です。ウィンドウの「サービス:」で選ぶと、設定ファイルに保存されます。
+The default value of `SERVICE` is `vastai`. When you select a provider under **Provider** (サービス:) in the window, katago-gaas saves your selection in the configuration file.
 
-RunPod では Secure Cloud だけを使います。
+On RunPod, katago-gaas uses only Secure Cloud.
 
-設定ファイルは両方のサービスで共通です。
+Both providers share the same configuration file.
 
-- `GPU` や `IDLE_LIMIT_MIN` など、指定した値はサービスを切り替えても残ります。
-- `MAX_PRICE`、`DISK_GB`、`KATAGO_IMAGE` を指定していない場合は、選んだサービスの既定値を使います。
-- API キーはサービスごとに別のファイルに保存します。
+- Values you specify for settings such as `GPU` and `IDLE_LIMIT_MIN` remain in effect when you switch providers.
+- If you leave `MAX_PRICE`, `DISK_GB`, or `KATAGO_IMAGE` unspecified, katago-gaas uses the selected provider's default value for that setting.
+- katago-gaas saves API keys in a separate file for each provider.
 
-サービスを切り替えても、切り替える前のインスタンスは停止も破棄もされません。
+Switching providers does not stop or destroy instances on the previous provider.
 
-## 料金とマシンの条件
+## Pricing and machine requirements
 
-| 項目 | vast.ai の既定値 | RunPod の既定値 | 意味 |
+| Setting | vast.ai default | RunPod default | Description |
 |---|---|---|---|
-| `GPU` | `RTX 3090` | `RTX 3090` | 借りる GPU の種類 |
-| `USE_SPARES` | `0` | `0` | 再開できないときに別の GPU の予備を使うかどうか |
-| `MAX_PRICE` | GPU ごとに異なります。 | GPU ごとに異なります。 | GPU の 1 時間あたりの料金の上限（ドル） |
-| `MAX_STORAGE_PRICE` | `0.25` | 検索には使いません。 | ディスクの 1 GB・1 か月あたりの料金の上限（ドル） |
-| `DISK_GB` | `8` | `10` | 停止しても残るディスクの容量（GB） |
-| `GPU_NAMES` | GPU の選択に応じた名前 | GPU の選択に応じた名前 | 探す GPU の種類。複数の場合はカンマで区切ります。 |
-| `EXCLUDE_COUNTRIES` | `CN` | 検索には使いません。 | 候補から除く国のコード。複数の場合はカンマで区切ります。 |
-| `USAGE_HOURS_PER_MONTH` | `20` | `20` | 候補の料金を比較するときに使う、月あたりの想定利用時間 |
+| `GPU` | `RTX 3090` | `RTX 3090` | GPU model to rent |
+| `USE_SPARES` | `0` | `0` | Whether to use a spare instance with a different GPU if the selected instance cannot resume |
+| `MAX_PRICE` | Varies by GPU model. | Varies by GPU model. | Maximum hourly GPU rate in dollars |
+| `MAX_STORAGE_PRICE` | `0.25` | Not used in searches. | Maximum disk rate in dollars per GB per month |
+| `DISK_GB` | `8` | `10` | Size of the disk that remains after the instance stops (GB) |
+| `GPU_NAMES` | Names based on the GPU selection | Names based on the GPU selection | GPU models to search for. Separate multiple names with commas. |
+| `EXCLUDE_COUNTRIES` | `CN` | Not used in searches. | Country codes to exclude from consideration. Separate multiple codes with commas. |
+| `USAGE_HOURS_PER_MONTH` | `20` | `20` | Expected monthly usage in hours, used to compare the costs of candidates |
 
-### GPU の指定
+### Specify a GPU
 
-画面の「借りる GPU:」で[GPU を選ぶ](usage.md#gpu-を選ぶ)と、`GPU=RTX 4090` のように保存されます。
+When you [choose a GPU](usage.md#choose-a-gpu) under **GPU to rent** (借りる GPU:) in the window, katago-gaas saves your selection as a setting such as `GPU=RTX 4090`.
 
-| `GPU` の値 | 探す GPU の名前 |
+| `GPU` value | GPU names to search for |
 |---|---|
-| `RTX 3090` | `RTX 3090`、`RTX 3090 Ti` |
+| `RTX 3090` | `RTX 3090`, `RTX 3090 Ti` |
 | `RTX 4090` | `RTX 4090` |
 | `RTX 5090` | `RTX 5090` |
 
-`GPU_NAMES` を指定すると、その名前で探します。画面の選択欄には「設定ファイルの指定」と表示され、選べなくなります。
+If you set `GPU_NAMES`, katago-gaas searches for the names you specify. The drop-down list displays **Specified in the configuration file** (設定ファイルの指定) and no longer lets you select a GPU.
 
-画面で選べるようにするには、次の手順で設定を変更します。
+To enable GPU selection in the window again, follow these steps.
 
-1. `GPU_NAMES` の行を削除して保存します。
-2. 「状態を更新」を押します。
+1. Delete the `GPU_NAMES` line and save the file.
+2. Click **Refresh status**.
 
-環境変数 `GPU_NAMES` で指定している場合は、そちらの指定も外してください。
+If you also set the `GPU_NAMES` environment variable, remove it as well.
 
-### 予備のインスタンスの指定
+### Configure spare instances
 
-「再開できないときは別の GPU の予備を使う」にチェックを入れると、`katago-gaas.ini` に `USE_SPARES=1` と保存されます。設定は両方のサービスで共通です。
+When you select the **Use a spare instance with a different GPU if the selected instance cannot resume** (再開できないときは別の GPU の予備を使う) checkbox, katago-gaas saves `USE_SPARES=1` in `katago-gaas.ini`. Both providers share this setting.
 
-| 設定 | 同じ意味の値 |
+| Setting | Equivalent values |
 |---|---|
-| `USE_SPARES=1`（有効） | `on`、`true`、`yes` |
-| `USE_SPARES=0`（無効、既定） | `off`、`false`、`no` |
+| `USE_SPARES=1` (enabled) | `on`, `true`, `yes` |
+| `USE_SPARES=0` (disabled, default) | `off`, `false`, `no` |
 
-環境変数 `USE_SPARES` を指定している場合は、そちらが優先されます。
+If you set the `USE_SPARES` environment variable, it takes precedence.
 
-予備の用意のしかたと料金は[予備のインスタンスを使う](usage.md#予備のインスタンスを使う)をご覧ください。
+For instructions on setting up a spare instance and information about costs, see [Use spare instances](usage.md#use-spare-instances).
 
-### GPU の料金の上限
+### Set the maximum hourly GPU rate
 
-`MAX_PRICE` の既定値は、サービスと GPU の種類によって決まります。金額は 1 時間あたりのドルです。
+The default value of `MAX_PRICE` depends on the provider and GPU model. Rates are in dollars per hour.
 
 | `GPU` | vast.ai | RunPod |
 |---|---:|---:|
@@ -112,98 +112,98 @@ RunPod では Secure Cloud だけを使います。
 | `RTX 4090` | `0.60` | `1.00` |
 | `RTX 5090` | `0.90` | `1.60` |
 
-| `MAX_PRICE` | 使う上限 |
+| `MAX_PRICE` | Maximum rate used |
 |---|---|
-| 指定する | サービスや GPU を変えてもその値を使います。 |
-| 指定しない | `GPU_NAMES` を指定していても `SERVICE` と `GPU` に応じた上限を使います。 |
+| Specified | katago-gaas uses the specified value even if you switch providers or GPUs. |
+| Unspecified | katago-gaas uses the maximum rate based on `SERVICE` and `GPU`, even if you specify `GPU_NAMES`. |
 
-たとえば `MAX_PRICE=0.60` を指定すると、RunPod に切り替えても上限は 1 時間あたり 0.60 ドルです。
+For example, if you set `MAX_PRICE=0.60`, the maximum rate remains $0.60 per hour even if you switch to RunPod.
 
-サービスごとの既定値に戻すには、`MAX_PRICE` の行を削除してください。
+To restore the default rates for each provider, delete the `MAX_PRICE` line.
 
-### ディスク容量と想定利用時間
+### Set disk size and expected usage
 
-| 項目 | vast.ai | RunPod |
+| Item | vast.ai | RunPod |
 |---|---|---|
-| `DISK_GB` で指定するもの | 借りるマシンのディスク容量 | `/workspace` のボリューム容量 |
-| 容量の下限 | 8 GB | 10 GB |
-| 下限より小さい値を指定した場合 | 8 GB に切り上げます。 | 10 GB に切り上げます。 |
-| 停止中の料金 | マシンごとの単価で決まります。 | 1 GB あたり月 0.20 ドルです。 |
+| What `DISK_GB` sets | Disk size on the rented machine | Size of the `/workspace` volume |
+| Minimum size | 8 GB | 10 GB |
+| If you specify a value below the minimum | katago-gaas raises it to 8 GB. | katago-gaas raises it to 10 GB. |
+| Cost while stopped | Depends on the machine's rate. | $0.20 per GB per month. |
 
-RunPod では、ボリュームとは別にコンテナ用のディスクを 10 GB 用意します。この容量は `DISK_GB` では変わりません。コンテナのディスクは停止するたびに消えます。
+On RunPod, katago-gaas allocates a 10 GB container disk in addition to the volume. `DISK_GB` does not change the size of this disk. RunPod deletes the container disk every time you stop the instance.
 
-KataGo とモデルが実際に使う容量は約 0.5 GB です。2026 年 12 月に vast.ai で 4 GB を指定したところ、8 GB が割り当てられ、8 GB 分の料金が掛かりました。
+KataGo and the model actually use about 0.5 GB. In December 2026, specifying 4 GB on vast.ai resulted in an allocation of 8 GB and charges for 8 GB.
 
-`USAGE_HOURS_PER_MONTH` は、どの候補を先に試すか決めるための値です。この時間に達しても利用は止まりません。
+`USAGE_HOURS_PER_MONTH` helps determine which candidate to try first. Reaching this number of hours does not stop usage.
 
-- vast.ai では、GPU 料金とディスク料金を合わせた月額の見込みを比較します。
-- RunPod では、候補のボリューム単価が同じなので、想定利用時間を変えても料金の安い順序は変わりません。
+- On vast.ai, katago-gaas compares the estimated monthly cost of GPU and disk charges combined.
+- On RunPod, all candidates have the same volume rate, so changing the expected usage does not change their order of increasing cost.
 
-詳しくは[新しく借りるときの検索条件](internals-renting.md#新しく借りるときの検索条件)をご覧ください。
+For details, see [Search criteria for new rentals](internals-renting.md#search-criteria-for-new-rentals).
 
-## 自動停止と待ち時間
+## Configure automatic stops and timeouts
 
-両方のサービスで共通の設定です。
+Both providers share these settings.
 
-| 項目 | 既定値 | 意味 |
+| Setting | Default value | Description |
 |---|---|---|
-| `IDLE_LIMIT_MIN` | `30` | GPU をほとんど使わない状態が続いたとき、自動停止するまでの時間（分） |
-| `MAX_HOURS` | `6` | 起動から自動停止までの最長時間（時間） |
-| `BOOT_TIMEOUT_SEC` | `420` | 新しく借りたインスタンスなどの起動を待つ上限（秒） |
-| `RESUME_TIMEOUT_SEC` | `120` | 再開の要求が通ってから、インスタンスが動作中になるのを待つ上限（秒） |
+| `IDLE_LIMIT_MIN` | `30` | Minutes of very low GPU utilization before an automatic stop |
+| `MAX_HOURS` | `6` | Maximum time in hours from startup to an automatic stop |
+| `BOOT_TIMEOUT_SEC` | `420` | Maximum time in seconds to wait for startup, including startup of a newly rented instance |
+| `RESUME_TIMEOUT_SEC` | `120` | Maximum time in seconds to wait for an instance to enter the running state after the provider accepts a resume request |
 
-自動停止の 2 項目は、インスタンスを新しく借りたときに設定されます。停止中のインスタンスを再開した場合は、借りたときの設定が引き続き使われます。
+katago-gaas configures the 2 automatic stop settings when you rent a new instance. When you resume a stopped instance, it continues to use the settings from the time of rental.
 
-変更を反映するには、現在のインスタンスを破棄して新しく借りてください。
+To apply changes, destroy the current instance and rent a new one.
 
-起動を待つ上限には、SSH 接続や KataGo の準備に掛かる時間は含まれません。
+The startup timeout does not include the time needed to connect over SSH or set up KataGo.
 
-- GPU に空きがなく再開を断られた場合は、どちらのサービスでも `RESUME_TIMEOUT_SEC` の時間を待ちません。vast.ai では予備の設定にかかわらず、その場で破棄します。
-- 再開の要求が通っても動作中にならない場合は、既定で最大 120 秒待ちます。起動を確認できなければ破棄し、予備の再開や借り直しに進みます。
+- If the provider rejects a resume request because no GPUs are available, katago-gaas skips the `RESUME_TIMEOUT_SEC` wait on either provider. On vast.ai, it destroys the instance immediately, regardless of the spare instance setting.
+- If the provider accepts the resume request but the instance does not enter the running state, katago-gaas waits up to 120 seconds by default. If it cannot confirm startup, it destroys the instance and proceeds to resume a spare instance or rent a replacement.
 
-## フォルダと接続先
+## Folders and connection endpoints
 
-通常は初期設定のまま使えます。
+You can usually keep the settings from initial setup.
 
-| 項目 | 既定値 | 意味 |
+| Setting | Default value | Description |
 |---|---|---|
-| `LIZZIE_DIR` | `%USERPROFILE%\LizzieYzy\2023-06-15-windows64` | LizzieYzy のフォルダ。初期設定で別のフォルダを選ぶと、その場所が保存されます。 |
-| `SSH_EXE` | `C:\Windows\System32\OpenSSH\ssh.exe` | SSH クライアントの場所 |
-| `SSH_KEY` | `%USERPROFILE%\.ssh\vast_ed25519` | SSH の秘密鍵の場所。両方のサービスで共通です。 |
-| `KATAGO_LABEL` | `katago` | KataGo 用のインスタンスを見分けるラベル |
+| `LIZZIE_DIR` | `%USERPROFILE%\LizzieYzy\2023-06-15-windows64` | LizzieYzy folder. If you select a different folder during initial setup, katago-gaas saves that location. |
+| `SSH_EXE` | `C:\Windows\System32\OpenSSH\ssh.exe` | Location of the SSH client |
+| `SSH_KEY` | `%USERPROFILE%\.ssh\vast_ed25519` | Location of the SSH private key. Both providers use the same key. |
+| `KATAGO_LABEL` | `katago` | Label used to identify KataGo instances |
 
-コンテナイメージと API の接続先はサービスによって違います。
+The container image and API endpoint differ by provider.
 
-| 項目 | vast.ai | RunPod |
+| Item | vast.ai | RunPod |
 |---|---|---|
-| `KATAGO_IMAGE` の既定値 | `nvidia/cuda:12.8.1-cudnn-runtime-ubuntu22.04` | `runpod/pytorch:2.8.0-py3.11-cuda12.8.1-cudnn-devel-ubuntu22.04` |
-| API の接続先を指定する項目 | `VAST_API_BASE` | `RUNPOD_API_BASE` |
-| API の接続先の既定値 | `https://console.vast.ai/api` | `https://api.runpod.io` |
+| Default `KATAGO_IMAGE` | `nvidia/cuda:12.8.1-cudnn-runtime-ubuntu22.04` | `runpod/pytorch:2.8.0-py3.11-cuda12.8.1-cudnn-devel-ubuntu22.04` |
+| API endpoint setting | `VAST_API_BASE` | `RUNPOD_API_BASE` |
+| Default API endpoint | `https://console.vast.ai/api` | `https://api.runpod.io` |
 
-表の `%USERPROFILE%` は、Windows のユーザーフォルダを表します。設定ファイルにフォルダやファイルの場所を書く場合は、実際のフルパスを指定してください。
+In the table, `%USERPROFILE%` represents your Windows user folder. When specifying a folder or file location in the configuration file, enter the actual full path.
 
-`KATAGO_IMAGE` を指定すると、サービスを切り替えてもそのイメージを使います。サービスごとの既定のイメージを使う場合は、この項目を指定しないでください。
+If you specify `KATAGO_IMAGE`, katago-gaas uses that image even when you switch providers. To use each provider's default image, leave this setting unspecified.
 
-`VAST_API_BASE` と `RUNPOD_API_BASE` は API キーの送信先です。通常は変更しないでください。
+`VAST_API_BASE` and `RUNPOD_API_BASE` specify where katago-gaas sends your API keys. Normally, leave these settings unchanged.
 
-- `VAST_API_BASE` は `vast.ai` またはそのサブドメインへの `https://` の接続先を受け付けます。
-- `RUNPOD_API_BASE` は `runpod.io` またはそのサブドメインへの `https://` の接続先を受け付けます。
-- どちらも試験用に、この PC 自身への `http://` を受け付けます。
+- `VAST_API_BASE` accepts `https://` endpoints on `vast.ai` or its subdomains.
+- `RUNPOD_API_BASE` accepts `https://` endpoints on `runpod.io` or its subdomains.
+- Both settings accept `http://` endpoints on your own PC for testing.
 
-**インスタンスが残っている状態で `KATAGO_LABEL` を変更すると、それまでのインスタンスを katago-gaas から停止・破棄できなくなります。** 変更前に、使ったサービスごとに現在のラベルのインスタンスを破棄してください。
+**If you change `KATAGO_LABEL` while instances still exist, you will no longer be able to stop or destroy those instances from katago-gaas.** Before changing the label, destroy all instances with the current label on each provider you have used.
 
-## 設定ファイルの書き方
+## Configuration file format
 
-- 1 行に `項目名=値` の形で書きます。
-- 空行と、`#` または `;` で始まる行は読み飛ばします。
-- 料金には、`0.25` のように半角数字と小数点を使います。
-- 容量や時間には、1〜6 桁の正の整数を使います。
-- 設定していない項目や値が空の項目には、既定値を使います。
-- 文字コードは UTF-8 で保存します（メモ帳の既定の形式です）。
-- 同じ名前の環境変数がある場合は、環境変数を優先します。
+- Enter one setting per line in the format `NAME=value`.
+- katago-gaas skips blank lines and lines that start with `#` or `;`.
+- For rates, use standard ASCII digits and a decimal point, as in `0.25`.
+- For sizes and times, use positive integers with 1–6 digits.
+- katago-gaas uses the default value for any setting that is missing or has an empty value.
+- Save the file in UTF-8 encoding (the default in Notepad).
+- If an environment variable has the same name as a setting, the environment variable takes precedence.
 
-API キーの指定には、初期設定か[環境変数](cli.md#環境変数による設定)を使ってください。
+To specify API keys, use initial setup or [environment variables](cli.md#configure-settings-with-environment-variables).
 
-設定に誤りがあると、解析を始められません。停止、破棄、状態の確認では、誤りのある項目を既定値に置き換えて処理を続けます。
+Invalid settings prevent analysis from starting. When stopping or destroying instances or checking their status, katago-gaas substitutes default values for invalid settings and continues.
 
-`SERVICE` の指定に誤りがある場合は、停止、破棄、状態の確認で vast.ai が選ばれます。操作するサービスを確かめてください。
+If the `SERVICE` value is invalid, katago-gaas selects vast.ai for stop, destroy, and status checks. Check which provider you are about to use.

@@ -1,185 +1,185 @@
-# ビルドとテスト・確認状況
+# Build instructions and test coverage
 
-## ビルドとテスト
+## Build and test katago-gaas
 
-Go 1.27 以上を使います。
+Use Go 1.27 or later.
 
-Linux、WSL、macOS 上で Windows 64 bit 用の exe をビルドできます。
+You can build the executable for 64-bit Windows on Linux, WSL, or macOS.
 
 ```bash
 ./build.sh
 ```
 
-次の順に処理が進みます。
+The script performs the following steps in order.
 
 1. `go vet .`
 2. `GOOS=windows GOARCH=amd64 go vet ./...`
 3. `go test . -count=1`
-4. Windows 64 bit 用の exe のビルド
+4. Build the executable for 64-bit Windows.
 
-出力先は `dist/katago-gaas.exe` です。
+The output file is `dist/katago-gaas.exe`.
 
-テストだけを実行する場合は、次のコマンドを使います。
+To run only the tests, use the following command.
 
 ```bash
 go test . -count=1
 ```
 
-アイコンと Windows のマニフェストの埋め込みファイルも作り直す場合は、次のコマンドを使います。
+To also regenerate the resource file that embeds the icon and Windows manifest, use the following command.
 
 ```bash
 ./build.sh --res
 ```
 
-この場合は Python 3 と、ビルド時のツール `github.com/akavel/rsrc@v0.10.2` も使います。
+This also requires Python 3 and the build tool `github.com/akavel/rsrc@v0.10.2`.
 
-### 主なソースファイル
+### Main source files
 
-| ファイル | 役割 |
+| File | Purpose |
 |---|---|
-| `main.go` | コマンドの受付、ログ、中断時の処理 |
-| `service.go` | サービスごとの既定値、接続先、対応する操作、API の共通の呼び出し方 |
-| `config.go` | 設定ファイル、既定値、API キーの読み書き |
-| `api.go` | vast.ai API との通信、両方のサービスで使う HTTP 通信の処理 |
-| `runpod.go` | RunPod REST API v2 との通信、状態と SSH の接続先の取得 |
-| `ops.go` | インスタンス一覧、停止・破棄の確認、ロック、未確認の要求の記録 |
-| `start.go` | マシンの選択、起動、再開、SSH 接続、KataGo の準備 |
-| `stop.go` | 停止、破棄、状態の表示 |
-| `others.go` | 選んでいないサービスに残っているインスタンスの確認と注意の表示 |
-| `session.go` | LizzieYzy の起動、以前のエンジン名の変更、終了後の処理 |
-| `setup.go` | API キーの確認、SSH の鍵の準備、vast.ai への公開鍵の登録、LizzieYzy の設定 |
-| `gui_windows.go` | Windows の操作画面 |
-| `gui_icons_windows.go` | ボタンの絵柄と、マウスを載せたときの名前 |
-| `sys_windows.go` | Windows のファイルロック、プロセス制御、API キーの暗号化 |
-| `remote/remote_setup.sh` | インスタンス上の KataGo の準備 |
-| `remote/remote_onstart.sh` | vast.ai の起動時のウォッチドッグの設定と起動 |
-| `remote/remote_boot_runpod.sh` | RunPod の起動時の `/workspace` の設定、SSH のホスト鍵の保存と復元、ウォッチドッグの設定と起動 |
-| `remote/remote_boot_prep.sh` | 両方のサービスの起動スクリプトの後ろに付け、KataGo の準備と試運転を先に始める処理 |
-| `runpod_test.go` | RunPod の模擬 API と API 呼び出しのテスト |
-| `runpod_flow_test.go` | RunPod での起動、再開、停止、破棄、設定などのテスト |
-| `spares_test.go` | 予備を使う場合の起動、ID を指定した破棄、借りる要求の記録のテスト |
-| `spares_vast_test.go` | vast.ai で再開を断られたときの動作と、予備を使う場合のテスト |
-| `build.sh` | 検査、テスト、Windows 用 exe のビルド |
+| `main.go` | Command handling, logging, and interrupt handling |
+| `service.go` | Provider-specific defaults, endpoints, supported operations, and a common interface for API calls |
+| `config.go` | Configuration file handling, defaults, and reading and writing API keys |
+| `api.go` | Communication with the vast.ai API and HTTP handling shared by both providers |
+| `runpod.go` | Communication with the RunPod REST API v2 and retrieval of status and SSH endpoints |
+| `ops.go` | Instance lists, confirmation of stop and destroy operations, locking, and records of requests with unconfirmed outcomes |
+| `start.go` | Machine selection, startup, resume, SSH connections, and KataGo setup |
+| `stop.go` | Stop and destroy operations and status display |
+| `others.go` | Checks for remaining instances on the other provider and displays warnings |
+| `session.go` | LizzieYzy startup, renaming engines that use the previous name, and cleanup after LizzieYzy exits |
+| `setup.go` | API key validation, SSH key pair setup, public key registration with vast.ai, and LizzieYzy configuration |
+| `gui_windows.go` | Windows user interface |
+| `gui_icons_windows.go` | Button icons and tooltips that appear when you hover over them |
+| `sys_windows.go` | Windows file locking, process control, and API key encryption |
+| `remote/remote_setup.sh` | KataGo setup on the instance |
+| `remote/remote_onstart.sh` | Watchdog configuration and startup when a vast.ai instance starts |
+| `remote/remote_boot_runpod.sh` | `/workspace` setup, SSH host key storage and restoration, and watchdog configuration and startup when a RunPod instance starts |
+| `remote/remote_boot_prep.sh` | Appended to both providers' startup scripts to begin KataGo setup and the test run early |
+| `runpod_test.go` | Mock RunPod API and tests for API calls |
+| `runpod_flow_test.go` | Tests for startup, resume, stop, destroy, settings, and other RunPod operations |
+| `spares_test.go` | Tests for startup with spare instances enabled, destruction by ID, and rental request records |
+| `spares_vast_test.go` | Tests for rejected resume requests and the use of spare instances on vast.ai |
+| `build.sh` | Checks, tests, and the Windows executable build |
 
-## 確認状況
+## What has been tested
 
-機能を追加・変更したときに、実際に GPU を借りて動作を確認しています。
-それ以外の動作は、模擬の API と SSH を使った自動テストで確かめています。自動テストは `./build.sh` で実行します。
+When features are added or changed, they undergo functional testing on rented GPUs.
+Other behavior is covered by automated tests using mock APIs and SSH. Run `./build.sh` to run the automated tests.
 
-### 確認に使った環境
+### Test environment
 
-| 項目 | 内容 |
+| Item | Details |
 |---|---|
-| OS | Windows 11（64 bit） |
-| 表示倍率 | 100% |
-| LizzieYzy | 2.5.3（Java 同梱の windows64 版） |
-| vast.ai の GPU | RTX 3090 / RTX 4090 / RTX 5090 |
-| RunPod の区分 | Secure Cloud |
-| RunPod の GPU | RTX 4090 / RTX 5090 |
+| OS | Windows 11 (64-bit) |
+| Display scaling | 100% |
+| LizzieYzy | 2.5.3 (windows64 version with bundled Java) |
+| vast.ai GPUs | RTX 3090 / RTX 4090 / RTX 5090 |
+| RunPod cloud type | Secure Cloud |
+| RunPod GPUs | RTX 4090 / RTX 5090 |
 
-### 実機で確認した操作
+### Operations tested on rented GPUs
 
-表の「未確認」は、そのサービスの実機では確かめていないことを示します。
+In the tables, “Untested” means the operation has not been tested on actual hardware from that provider.
 
-準備や停止に掛かった時間は[実測の記録](billing.md#準備に掛かった時間)をご覧ください。
+For setup and stop times, see [measurements](billing.md#measured-startup-times).
 
-| 初期設定 | vast.ai | RunPod |
+| Initial setup | vast.ai | RunPod |
 |---|---|---|
-| API キーの入力画面を開く | 確認済み | 確認済み |
-| 誤った API キーを入力した後に再入力する | 確認済み | 未確認 |
-| API キーを保存する | 確認済み | 未確認 |
-| SSH 鍵を作成して公開鍵を登録する | 確認済み | 未確認 |
+| Open the API key input dialog | Tested | Tested |
+| Enter an API key again after entering an incorrect key | Tested | Untested |
+| Save the API key | Tested | Untested |
+| Generate an SSH key pair and register the public key | Tested | Untested |
 
-LizzieYzy の起動と終了を伴う操作の多くは、LizzieYzy の代役となるプログラムを使って確認しました。本物の LizzieYzy で確認した範囲と、KataGo の応答を確かめた方法は次のとおりです。
+Most operations that involve starting and closing LizzieYzy were tested with a program that stands in for LizzieYzy. The following table shows how far testing went with LizzieYzy itself and how KataGo responses were verified.
 
-| LizzieYzy と KataGo | vast.ai | RunPod |
+| LizzieYzy and KataGo | vast.ai | RunPod |
 |---|---|---|
-| 本物の LizzieYzy を起動する | 確認済み（エンジンの一覧に「KataGo (vast.ai)」が表示されるところまで） | 確認済み（「起動」で LizzieYzy が開くところまで） |
-| LizzieYzy に登録するエンジンコマンドで KataGo の応答を得る | 確認済み（LizzieYzy と同じ方法でコマンドを分割する代役のプログラムを使用） | 確認済み（コマンドを直接実行） |
+| Start LizzieYzy itself | Tested up to the point where **KataGo (vast.ai)** appeared in the engine list | Tested up to the point where clicking **Start** (起動) opened LizzieYzy |
+| Get a response from KataGo using the engine command added to LizzieYzy | Tested using a stand-in program that splits the command the same way LizzieYzy does | Tested by running the command directly |
 
-| 起動・停止・破棄 | vast.ai | RunPod |
+| Start, stop, and destroy | vast.ai | RunPod |
 |---|---|---|
-| GPU を新しく借りて準備を完了する | 確認済み | 確認済み |
-| 停止中のインスタンスを再開する | 確認済み | 確認済み |
-| 再開後も SSH のホスト鍵の指紋が変わらない | 未確認 | 確認済み |
-| 再開できないときに、自動で破棄して新しく借り直す | 確認済み（起動を待ってから借り直す場合）。再開を断られてすぐに借り直す場合は未確認です。 | 確認済み |
-| 「停止」でインスタンスを停止する | 確認済み（解析中） | 確認済み |
-| 解析中に katago-gaas のウィンドウを閉じると、インスタンスが停止し、katago-gaas が自動で終了する | 確認済み | 未確認 |
-| 「破棄」でインスタンスを破棄する | 確認済み | 確認済み |
+| Rent a new instance and complete setup | Tested | Tested |
+| Resume a stopped instance | Tested | Tested |
+| Verify that the SSH host key fingerprint stays the same after resume | Untested | Tested |
+| Automatically destroy the instance and rent a replacement instance if the instance cannot resume | Tested when katago-gaas waits for startup before renting a replacement instance. Renting a replacement immediately after a rejected resume request is untested. | Tested |
+| Click **Stop** (停止) to stop the instance | Tested during analysis | Tested |
+| Close the katago-gaas window during analysis and verify that the instance stops and katago-gaas exits automatically | Tested | Untested |
+| Click **Destroy** (破棄) to destroy the instance | Tested | Tested |
 
-| GPU やサービスの切り替え | vast.ai | RunPod |
+| Switching GPUs or providers | vast.ai | RunPod |
 |---|---|---|
-| ウィンドウで借りる GPU を選ぶ | 確認済み | 確認済み |
-| GPU を切り替える確認画面で「はい」「いいえ」を選ぶ | 確認済み（RTX 3090 / RTX 4090 / RTX 5090 の間で切り替え） | 未確認 |
-| `GPU_NAMES` を指定すると「設定ファイルの指定」と表示される | 確認済み | 未確認 |
-| ウィンドウでサービスを切り替える | 未確認 | 確認済み |
-| 切り替え前のサービスにインスタンスが残っていると、注意が表示される | 未確認 | 確認済み |
+| Select the GPU to rent in the window | Tested | Tested |
+| Select **Yes** (はい) and **No** (いいえ) in the confirmation dialog for switching GPUs | Tested by switching between RTX 3090 / RTX 4090 / RTX 5090 | Untested |
+| Verify that the window displays **Specified in the configuration file** (設定ファイルの指定) when `GPU_NAMES` is set | Tested | Untested |
+| Switch providers in the window | Untested | Tested |
+| Verify that a warning appears if instances remain on the previous provider | Untested | Tested |
 
-| 予備のインスタンスを使う | vast.ai | RunPod |
+| Using spare instances | vast.ai | RunPod |
 |---|---|---|
-| 「再開できないときは別の GPU の予備を使う」の設定を保存する | 確認済み（チェックボックスの表示、設定の保存、記録欄の 3 行） | 確認済み |
-| ウィンドウに複数台の状態が表示される | 未確認 | 確認済み |
-| RTX 4090 を停止中のまま残し、「起動」で RTX 5090 を新しく借りる | 未確認 | 確認済み（切り替えの確認画面は出ませんでした） |
-| 解析中に使っている GPU の種類と料金が表示される | 未確認 | 確認済み（RTX 5090。LizzieYzy の代役を使用） |
-| 予備がある状態で、選んでいる GPU を再開する | 確認済み（`start` で RTX 3090 を再開。RTX 4090 は停止中のまま） | 確認済み（RTX 4090） |
-| 選んでいる GPU の再開を断られたときに、予備を再開する | 未確認 | 確認済み（RTX 4090 と RTX 5090 のどちらを選んだ場合も） |
-| どちらも再開を断られたときに、選んでいる GPU を新しく借りる | 未確認 | 確認済み（RTX 4090 の準備が終わった後、古い RTX 4090 だけを破棄し、RTX 5090 は残りました） |
+| Save the **Use a spare instance with a different GPU if the selected instance cannot resume** (再開できないときは別の GPU の予備を使う) setting | Tested the checkbox display, saving the setting, and the 3 lines in the log pane | Tested |
+| Display the status of multiple instances in the window | Untested | Tested |
+| Leave the RTX 4090 stopped and click **Start** to rent a new instance with an RTX 5090 | Untested | Tested (no confirmation dialog appeared for the switch) |
+| Display the GPU model and cost during analysis | Untested | Tested with an RTX 5090 and a stand-in for LizzieYzy |
+| Resume the selected GPU when a spare instance is available | Tested (`start` resumed the RTX 3090 and left the RTX 4090 stopped) | Tested with an RTX 4090 |
+| Resume a spare instance when the provider rejects the resume request for the selected GPU | Untested | Tested with both the RTX 4090 and the RTX 5090 selected in turn |
+| Rent a new instance with the selected GPU when the provider rejects both resume requests | Untested | Tested (after setup of the new RTX 4090 finished, katago-gaas destroyed only the old RTX 4090 and kept the RTX 5090) |
 
-vast.ai では、予備を使う設定で `start` を実行し、RTX 3090 を新しく借りました。停止後、RTX 3090 を残したまま RTX 4090 を新しく借りました。`status` には 2 台とも GPU の種類が表示されました。
+On vast.ai, running `start` with spare instances enabled rented a new instance with an RTX 3090. After stopping it, the test rented a new instance with an RTX 4090 while keeping the RTX 3090. The `status` command displayed the GPU models for both instances.
 
-別の確認で、vast.ai に再開を断られる場面を 2 回確認しました。停止から 2 分以内と約 5 分後に、ほかの利用者が GPU を使い始めました。この状態は意図して作れません。
+In a separate test, vast.ai rejected resume requests twice. Another user started using the GPU within 2 minutes of the instance stopping in one case and about 5 minutes later in the other. This situation cannot be reproduced on demand.
 
-| 破棄するインスタンスを選ぶ | vast.ai | RunPod |
+| Choosing which instances to destroy | vast.ai | RunPod |
 |---|---|---|
-| 「インスタンスの破棄」ウィンドウで選んだものだけを破棄する | 未確認 | 確認済み |
-| すべて選んだまま破棄すると、すべて破棄される | 未確認 | 確認済み |
-| インスタンスが 1 台だけのときに「はい」「いいえ」の確認画面が出る | 未確認 | 確認済み |
-| `destroy` で ID を指定して、選んだものだけを破棄する | 確認済み（RTX 4090 だけを破棄し、RTX 3090 は残りました） | 確認済み |
-| `destroy` で KataGo 用のインスタンスの中にない ID を指定すると、何も破棄されない | 未確認 | 確認済み |
+| Destroy only the instances selected in the **Destroy instances** (インスタンスの破棄) window | Untested | Tested |
+| Leave all instances selected and verify that katago-gaas destroys all of them | Untested | Tested |
+| Verify that a confirmation dialog with **Yes** and **No** appears when there is only 1 instance | Untested | Tested |
+| Specify IDs with `destroy` and destroy only the selected instances | Tested (katago-gaas destroyed only the RTX 4090 and kept the RTX 3090) | Tested |
+| Specify an ID with `destroy` that does not match any KataGo instance and verify that nothing is destroyed | Untested | Tested |
 
-| コマンドライン | vast.ai | RunPod |
+| Command line | vast.ai | RunPod |
 |---|---|---|
-| `status` で状態を確認する | 確認済み | 確認済み |
-| `session` で解析セッションを開始する | 確認済み | 未確認 |
-| `start` で新しく借りる | 確認済み | 確認済み |
-| `start` で停止中のインスタンスを再開する | 確認済み | 確認済み |
-| `stop` で停止する | 確認済み | 確認済み |
-| `destroy` で破棄する | 確認済み | 確認済み |
+| Check the status with `status` | Tested | Tested |
+| Start an analysis session with `session` | Tested | Untested |
+| Rent a new instance with `start` | Tested | Tested |
+| Resume a stopped instance with `start` | Tested | Tested |
+| Stop an instance with `stop` | Tested | Tested |
+| Destroy an instance with `destroy` | Tested | Tested |
 
-| ウォッチドッグ | vast.ai | RunPod |
+| Watchdog | vast.ai | RunPod |
 |---|---|---|
-| インスタンス側のウォッチドッグの起動と設定値を確かめる | 確認済み | 未確認 |
-| ウォッチドッグが、設定した待ち時間に近い時間でインスタンスを自動停止する | 確認済み | 確認済み |
+| Check watchdog startup and configured values on the instance | Tested | Untested |
+| Verify that the watchdog automatically stops the instance after approximately the configured wait time | Tested | Tested |
 
-次の動作はサービスによって変わらないため、サービスごとには分けていません。どれも実機で確認済みです。
+The following operations work the same way on both providers, so they are listed together. All have been tested on actual hardware.
 
-- LizzieYzy のフォルダを自動で検出する
-- 自動で見つからない場合に LizzieYzy のフォルダを選ぶ
-- LizzieYzy にエンジンを登録する
-- 以前の名前「KataGo (vast.ai)」で登録済みのエンジンの名前だけが「KataGo (katago-gaas)」に変わる
-- katago-gaas の二重起動を防ぐ
-- ホームフォルダのパスに空白と日本語を含む環境で使う
+- Automatically detect the LizzieYzy folder
+- Select the LizzieYzy folder when automatic detection fails
+- Add an engine to LizzieYzy
+- Change only the name of an engine previously added as **KataGo (vast.ai)** to **KataGo (katago-gaas)**
+- Prevent starting a second copy of katago-gaas
+- Use katago-gaas when the home folder path contains spaces and Japanese characters
 
-### 模擬の API だけで確認した動作
+### Behavior tested only with mock APIs
 
-次の動作は、実機では確かめていません。
+The following behavior has not been tested on actual hardware.
 
-- `session` の実行中に Ctrl+C を押すと、後始末が始まること
-- ID を指定した破棄とほかの操作が重なったときの動作
-- GPU を借りる要求の結果が分からないときの動作
-- vast.ai で予備の再開を断られたときに、そのインスタンスを破棄して次の予備を再開すること
-- vast.ai で再開を断られたときに、起動を待たずに破棄して新しく借り直すこと
-- vast.ai で予備を使う設定にして、ウィンドウの「起動」から起動すること
-- vast.ai で「インスタンスの破棄」ウィンドウから破棄すること
+- Cleanup starts when you press Ctrl+C while `session` is running.
+- A destroy operation with specified IDs overlaps with another operation.
+- The outcome of a GPU rental request is unknown.
+- When vast.ai rejects a resume request for a spare instance, katago-gaas destroys that instance and resumes the next spare instance.
+- When vast.ai rejects a resume request, katago-gaas destroys the instance and rents a replacement instance without waiting for startup.
+- Clicking **Start** in the window starts an instance on vast.ai with spare instances enabled.
+- The **Destroy instances** window destroys instances on vast.ai.
 
-### 未確認
+### What remains untested
 
-| 項目 | 確認できていない範囲 |
+| Item | What remains untested |
 |---|---|
-| 本物の LizzieYzy での解析 | どちらのサービスでも、エンジンの一覧から選んで解析結果を表示するところは未確認です。 |
-| RunPod の RTX 3090 | 確認時に Secure Cloud に空きがありませんでした。 |
-| RunPod で残高不足のために再開を断られたときの応答 | 実機では未確認です。HTTP 402 の扱いは公式ドキュメントの記載に基づきます。 |
-| 「インスタンスの破棄」のキーボード操作 | Tab / Enter での操作は未確認です。 |
-| 表示倍率が 100% 以外の環境 | 「インスタンスの破棄」を含め、ウィンドウの表示や操作は未確認です。 |
-| Windows のログオフ・シャットダウン | 停止要求と後始末の引き継ぎ処理は実装していますが、インスタンスの停止は未確認です。 |
-| タスクマネージャーでの強制終了 | 強制終了後のインスタンスの停止は未確認です。この場合は、インスタンス側のウォッチドッグだけが頼りになります。 |
+| Analysis in LizzieYzy itself | Selecting an engine from the engine list and displaying analysis results remain untested on both providers. |
+| RTX 3090 on RunPod | No RTX 3090 GPUs were available in Secure Cloud at the time of testing. |
+| RunPod response when a resume request is rejected due to insufficient funds | Untested on actual hardware. Handling of HTTP 402 is based on the official documentation. |
+| Keyboard controls in **Destroy instances** | Using Tab / Enter is untested. |
+| Display scaling other than 100% | Window appearance and operation, including the **Destroy instances** window, are untested. |
+| Windows sign-out and shutdown | katago-gaas implements the stop request and cleanup handoff, but whether the instance stops remains untested. |
+| Forced termination in Task Manager | Whether the instance stops after forced termination remains untested. In this case, only the watchdog on the instance can stop it automatically. |

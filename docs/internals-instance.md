@@ -1,193 +1,193 @@
-# KataGo の準備とウォッチドッグ
+# KataGo setup and the watchdog
 
-借りたインスタンスの中で行う KataGo の準備と、使っていないインスタンスを自動で停止するウォッチドッグの仕組みです。
+This page describes how a rented instance sets up KataGo and how the watchdog automatically stops an idle instance.
 
-## KataGo の準備
+## How the instance sets up KataGo
 
-両方のサービスで同じ準備スクリプト `remote/remote_setup.sh` を使います。`flock` が使える場合は、同じスクリプトが二重に動かないようにします。
+Both providers use the same setup script, `remote/remote_setup.sh`. If `flock` is available, the script uses it to prevent multiple copies from running at the same time.
 
-新しく借りたときは、vast.ai でも RunPod でも、インスタンスが起動時に SSH 接続を待たずに KataGo とモデルのダウンロードを始め、続けて試運転をします。
+On both vast.ai and RunPod, a newly rented instance starts downloading KataGo and the model at startup without waiting for an SSH connection. It then performs a test run.
 
-| 項目 | 内容 |
+| Item | Details |
 |---|---|
 | KataGo | v1.19.0 |
-| 配布ビルド | `cuda12.8-cudnn9.8.0`、Linux x64 |
-| 配布形式 | AppImage 形式。コンテナ内では展開して実行します。 |
-| モデルの取得元 | [katagotraining.org の Networks ページ](https://katagotraining.org/networks/) |
-| モデルの選び方 | 新しく借りるたびに、その時点での `Strongest confidently-rated network` を取得します。 |
-| 確認時点でのモデル | `kata1-tf3-b11c768-s12502M-d6619M`（11 ブロック・768 チャンネル） |
+| Release build | `cuda12.8-cudnn9.8.0`, Linux x64 |
+| Package format | AppImage. The instance extracts and runs it inside the container. |
+| Model source | [Networks page on katagotraining.org](https://katagotraining.org/networks/) |
+| Model selection | Each new instance downloads the current `Strongest confidently-rated network`. |
+| Model at the time of testing | `kata1-tf3-b11c768-s12502M-d6619M` (11 blocks, 768 channels) |
 | `numSearchThreads` | `16` |
 | `nnMaxBatchSize` | `8` |
 | `numNNServerThreadsPerModel` | `2` |
 
-KataGo の設定は GPU の種類にかかわらず同じです。GPU ごとの速さの比較については、[参考: 実測の記録](billing.md#参考-実測の記録)をご覧ください。
+KataGo uses the same settings for all GPU models. For a comparison of analysis speeds across GPUs, see [Rates and performance measurements](billing.md#rates-and-performance-measurements).
 
-## インスタンス側の主なファイル
+## Main files on the instance
 
-どちらのサービスでも、KataGo は `/root/katago` から使います。
+On both providers, KataGo runs from `/root/katago`.
 
-| 項目 | vast.ai | RunPod |
+| Item | vast.ai | RunPod |
 |---|---|---|
-| KataGo とモデルの保存先 | `/root/katago` | `/workspace/katago` |
-| `/root/katago` | ディレクトリ | `/workspace/katago` へのシンボリックリンク |
-| 停止時の扱い | ディスクが残ります。 | `/workspace` が残り、コンテナのディスクは消えます。 |
+| Storage location for KataGo and the model | `/root/katago` | `/workspace/katago` |
+| `/root/katago` | Directory | Symbolic link to `/workspace/katago` |
+| What happens when the instance stops | The disk is retained. | `/workspace` is retained, and the container disk is deleted. |
 
-KataGo の準備と実行に使う主なファイルです。
+The following are the main files used to set up and run KataGo.
 
-| パス | 内容 |
+| Path | Contents |
 |---|---|
-| `/root/katago/katago` | ダウンロードした KataGo 本体 |
-| `/root/katago/squashfs-root/` | AppImage を展開したディレクトリ |
-| `/root/katago/model.bin.gz` | 学習済みモデル |
-| `/root/katago/model_name.txt` | 取得したモデルのファイル名 |
-| `/root/katago/gtp.cfg` | KataGo の GTP 用設定 |
-| `/root/katago/gtp.sh` | CUDA のライブラリの場所などを設定して KataGo を起動するスクリプト |
-| `/root/katago/.katago-gaas-verified` | 準備と動作確認が済んだことを示す印 |
-| `/root/watchdog.sh` | 自動停止のウォッチドッグ |
-| `/root/watchdog.log` | ウォッチドッグの動作記録 |
+| `/root/katago/katago` | Downloaded KataGo executable |
+| `/root/katago/squashfs-root/` | Directory containing the extracted AppImage |
+| `/root/katago/model.bin.gz` | Trained model |
+| `/root/katago/model_name.txt` | File name of the downloaded model |
+| `/root/katago/gtp.cfg` | KataGo settings for GTP |
+| `/root/katago/gtp.sh` | Script that sets the CUDA library paths and other options, then starts KataGo |
+| `/root/katago/.katago-gaas-verified` | Setup marker indicating that setup and functional testing are complete |
+| `/root/watchdog.sh` | Automatic stop watchdog |
+| `/root/watchdog.log` | Watchdog activity log |
 
-RunPod では、SSH のホスト鍵も `/workspace` に保存します。
+On RunPod, the instance also stores SSH host keys in `/workspace`.
 
-| パス | 内容 |
+| Path | Contents |
 |---|---|
-| `/workspace/.katago-gaas/hostkeys/` | 停止しても残る SSH のホスト鍵 |
-| `/etc/ssh/` | 起動時にホスト鍵を戻す場所 |
+| `/workspace/.katago-gaas/hostkeys/` | SSH host keys retained when the instance stops |
+| `/etc/ssh/` | Directory where the instance restores host keys at startup |
 
-初回はそのインスタンス用にホスト鍵を作り、`/workspace/.katago-gaas/hostkeys/` に保存します。再開時は保存した鍵を `/etc/ssh/` に戻します。
+On the first startup, the instance generates its own host keys and saves them in `/workspace/.katago-gaas/hostkeys/`. On resume, it restores the saved keys to `/etc/ssh/`.
 
-## 再開時の準備を短縮する仕組み
+## How katago-gaas speeds up setup when an instance resumes
 
-### 新しく借りたときの処理
+### Setup on a new instance
 
-手元の PC は、SSH の接続先を `katago_gaas.conf` に書き込みます。
+Your PC writes the SSH endpoint to `katago_gaas.conf`.
 
-どちらのサービスでも、インスタンスが準備と試運転に成功すると、`.katago-gaas-verified` に印を付けます。PC は通常 1 回の SSH 接続で準備が終わるのを待ち、印とウォッチドッグを[再開時と同じ方法](#再開時の確認)で確かめます。
+On both providers, the instance writes a marker to `.katago-gaas-verified` after setup and the test run succeed. Your PC normally uses a single SSH connection to wait for setup to finish and checks the marker and watchdog [the same way it does on resume](#what-katago-gaas-checks-when-an-instance-resumes).
 
-vast.ai では、SSH で接続できるようになってから起動スクリプトが動くことがあります。準備がまだ始まっていない間も含め、PC は 1 回の接続で最大 20 秒待ちます。準備が続いていれば、接続し直して待ちます。
+On vast.ai, the startup script may start running after SSH connections become available. Your PC waits up to 20 seconds per connection, including any time before setup begins. If setup is still in progress, your PC reconnects and continues waiting.
 
-起動時の準備や試運転に失敗した場合や、準備が始まらなかった場合は、PC から SSH で接続して次の処理を行います。
+If setup or the test run fails at startup, or if setup never starts, your PC connects over SSH and performs the following steps.
 
-1. `remote_setup.sh` で KataGo とモデルを準備します。
-2. `gtp.sh` に `name` と `quit` を送り、KataGo の応答と正常終了を確認します。
-3. ウォッチドッグが動いていることと、起動時の設定値が記録されていることを確認します。
-4. `.katago-gaas-verified` に印を付けます。
+1. Runs `remote_setup.sh` to set up KataGo and the model.
+2. Sends `name` and `quit` to `gtp.sh` and checks that KataGo responds and exits normally.
+3. Checks that the watchdog is running and that the configured values at startup have been recorded.
+4. Writes the marker to `.katago-gaas-verified`.
 
-どちらの場合も、印は準備スクリプトの SHA-256 ハッシュの先頭 8 バイトを 16 進数で書いたものです。
+In both cases, the marker consists of the first 8 bytes of the setup script's SHA-256 hash in hexadecimal.
 
-### RunPod の接続先の確認
+### How katago-gaas checks the RunPod SSH endpoint
 
-RunPod では再開のたびに SSH の接続先の IP アドレスや公開ポートが変わります。
+On RunPod, the IP address or public port of the SSH endpoint changes each time an instance resumes.
 
-インスタンスの一覧には SSH の接続先が含まれないため、`GET /v2/pods/{id}` で `ssh.direct.host` と `ssh.direct.port` を取得します。
+The instance list does not include the SSH endpoint, so katago-gaas retrieves `ssh.direct.host` and `ssh.direct.port` with `GET /v2/pods/{id}`.
 
-再開直後の 2〜3 秒は、前回の接続先と稼働時間が返ることがあります。次の手順で接続先を確認します。
+For the first 2–3 seconds after an instance resumes, the API may return the previous endpoint and uptime. katago-gaas checks the endpoint as follows.
 
-1. 個別取得の応答から `startedAt` と `runtime.uptime` を読みます。
-2. 応答の `Date` ヘッダーの時刻から `startedAt` を引き、今回の起動からの経過秒数を求めます。
-3. `runtime.uptime` が経過秒数より 5 秒を超えて長ければ、前回の接続先と判断し、取得し直します。
-4. SSH で接続できなかった場合も、インスタンスを個別に取得し直します。
-5. 接続先が変わっていれば、`katago_gaas.conf` を書き直して接続を試します。
+1. It reads `startedAt` and `runtime.uptime` from the response for the individual instance.
+2. It subtracts `startedAt` from the time in the response's `Date` header to calculate the elapsed time in seconds since the current startup.
+3. If `runtime.uptime` exceeds the elapsed time by more than 5 seconds, it treats the endpoint as the previous one and retrieves it again.
+4. If the SSH connection fails, it also retrieves the individual instance again.
+5. If the endpoint has changed, it rewrites `katago_gaas.conf` and tries to connect.
 
-### 手元の PC での SSH のホスト鍵の記録
+### How your PC stores SSH host keys
 
-SSH のホスト鍵の記録はサービスごとに分けています。
+Your PC stores SSH host key records separately for each provider.
 
-| 項目 | vast.ai | RunPod |
+| Item | vast.ai | RunPod |
 |---|---|---|
-| `UserKnownHostsFile` のファイル名 | `known_hosts_katago_gaas` | `known_hosts_katago_gaas_runpod` |
-| `HostKeyAlias`（予備を使わない場合） | 指定しません。接続先ごとに記録します。 | `katago-gaas-<ID>` |
-| `HostKeyAlias`（予備を使う場合） | `katago-gaas-<ID>` | `katago-gaas-<ID>` |
+| File name for `UserKnownHostsFile` | `known_hosts_katago_gaas` | `known_hosts_katago_gaas_runpod` |
+| `HostKeyAlias` (spare instances disabled) | Unspecified. Records keys by endpoint. | `katago-gaas-<ID>` |
+| `HostKeyAlias` (spare instances enabled) | `katago-gaas-<ID>` | `katago-gaas-<ID>` |
 
-予備を使う場合は、どちらのサービスでもインスタンスの ID ごとにホスト鍵を記録します。新しく借りたときは、もうないインスタンスの記録だけを取り除きます。
+With spare instances enabled, your PC records host keys by instance ID for both providers. When you rent a new instance, it removes only records for instances that no longer exist.
 
-予備を使わない場合は、新しく借りると、そのサービスのホスト鍵の記録を作り直します。
+With spare instances disabled, your PC recreates the host key records for that provider when you rent a new instance.
 
-RunPod では、再開のたびに接続先が変わっても、同じインスタンスのホスト鍵と照合できます。
+On RunPod, your PC can check the host key against the record for the same instance even when the endpoint changes each time the instance resumes.
 
-### 再開時の確認
+### What katago-gaas checks when an instance resumes
 
-再開時は、次の条件を SSH 接続で確認します。
+On resume, katago-gaas checks the following conditions over SSH.
 
-- 準備済みの印が現在の準備スクリプトと一致する。
-- `gtp.sh` が実行できる。
-- `model.bin.gz` が存在し、空ではない。
-- ウォッチドッグが動いている。
+- The setup marker matches the current setup script.
+- `gtp.sh` is executable.
+- `model.bin.gz` exists and is not empty.
+- The watchdog is running.
 
-| 確認結果 | 処理 |
+| Check result | Action |
 |---|---|
-| 条件を満たす | 準備スクリプトの実行と KataGo の試運転を省きます。 |
-| 印がない、準備スクリプトが変わった、または必要なファイルがない | 準備と試運転をやり直します。 |
-| 準備済みだがウォッチドッグの動作を確認できない | 数回確認し直し、動作を確認できなければ準備を中止します。 |
+| All conditions are met | Skips the setup script and the KataGo test run. |
+| The marker is missing, the setup script has changed, or a required file is missing | Repeats setup and the test run. |
+| Setup is complete, but katago-gaas cannot confirm that the watchdog is running | Checks again several times and cancels setup if it still cannot confirm that the watchdog is running. |
 
-RunPod では、準備済みの印が一致せずに準備と試運転をやり直したときは、約 30 秒掛かりました。次の再開は約 10 秒でした。
+On RunPod, repeating setup and the test run because the setup marker did not match took about 30 seconds. The next resume took about 10 seconds.
 
-### LizzieYzy に登録するエンジンコマンド
+### The engine command in LizzieYzy
 
-両方のサービスで、エンジン名は「KataGo (katago-gaas)」です。
+The engine name for both providers is **KataGo (katago-gaas)**.
 
-既定の配置では、次の形になります。
+With the default file locations, the command has the following form.
 
 ```text
-C:\Windows\System32\OpenSSH\ssh.exe -F <ユーザーフォルダ>\.ssh\katago_gaas.conf katago-gaas /root/katago/gtp.sh
+C:\Windows\System32\OpenSSH\ssh.exe -F <user-folder>\.ssh\katago_gaas.conf katago-gaas /root/katago/gtp.sh
 ```
 
-実際にはユーザーフォルダのフルパスを使い、空白を含むパスは引用符で囲みます。
+The actual command uses the full path to the user folder and encloses paths containing spaces in quotation marks.
 
-サービスを切り替えた後も同じコマンドを使います。起動処理で `katago_gaas.conf` の接続先を書き換えます。
+The command stays the same when you switch providers. The startup process updates the endpoint in `katago_gaas.conf`.
 
-以前の名前「KataGo (vast.ai)」で katago-gaas のエンジンが登録されている場合は、次の解析セッションの開始時に名前だけを直します。コマンド、既定のエンジンの指定、ほかのエンジンの登録は変えません。
+If the katago-gaas engine is still registered under its old name, **KataGo (vast.ai)**, katago-gaas updates only the name at the start of the next analysis session. It leaves the command, the default engine selection, and all other engine entries unchanged.
 
-## ウォッチドッグの動作
+## How the watchdog works
 
-### 起動時の設定
+### Watchdog settings at startup
 
-| 項目 | vast.ai | RunPod |
+| Item | vast.ai | RunPod |
 |---|---|---|
-| 起動スクリプト | `remote/remote_onstart.sh` | `remote/remote_boot_runpod.sh` |
-| 実行方法 | インスタンスの起動時に vast.ai が `onstart` を実行します。 | コンテナの最初のコマンドとして実行します。 |
+| Startup script | `remote/remote_onstart.sh` | `remote/remote_boot_runpod.sh` |
+| How it runs | vast.ai runs `onstart` when the instance starts. | Runs as the first command in the container. |
 
-新しく借りるときに、スクリプトの `IDLE_LIMIT_MIN` と `MAX_HOURS` を設定値に置き換えます。どちらのサービスでも、起動スクリプトの後ろに `remote/remote_boot_prep.sh` を付けます。準備済みの印がなければ、この部分で KataGo の準備と試運転をバックグラウンドで始めます。
+When renting a new instance, katago-gaas replaces `IDLE_LIMIT_MIN` and `MAX_HOURS` in the script with their configured values. For both providers, it appends `remote/remote_boot_prep.sh` to the startup script. If the setup marker is missing, this part of the script starts KataGo setup and a test run in the background.
 
-vast.ai の `onstart` の上限は 4048 文字です。注釈の行を除き、gzip で圧縮して base64 に変換したものを渡します。それでも上限を超える場合は、準備を先に始める部分を省き、ウォッチドッグだけを渡します。RunPod には起動スクリプトをそのまま渡します。
+vast.ai limits `onstart` to 4048 characters. katago-gaas removes comment lines, compresses the script with gzip, and encodes it in base64 before sending it. If the result still exceeds the limit, katago-gaas omits the part that starts setup early and sends only the watchdog. It sends the startup script to RunPod as is.
 
-インスタンスを再開すると、新しく借りたときの値で、新しいウォッチドッグが起動します。
+When an instance resumes, a new watchdog starts with the values set when the instance was first rented.
 
-RunPod の起動スクリプトは、起動のたびに次の処理も行います。
+The RunPod startup script also performs the following steps at every startup.
 
-1. `/workspace/katago` を `/root/katago` から使えるようにします。
-2. SSH のホスト鍵を作るか、保存してある鍵を戻します。
-3. ウォッチドッグを起動します。
-4. 準備と動作確認が済んだ印がなければ、KataGo の準備と試運転をバックグラウンドで始めます。
-5. イメージ本来の `/start.sh` に処理を引き継ぎます。
+1. Makes `/workspace/katago` accessible through `/root/katago`.
+2. Generates SSH host keys or restores the saved keys.
+3. Starts the watchdog.
+4. If the marker indicating that setup and functional testing are complete is missing, starts KataGo setup and a test run in the background.
+5. Passes control to the image's original `/start.sh`.
 
-### 自動停止の判定
+### When the watchdog triggers an automatic stop
 
-ウォッチドッグは 60 秒ごとに次の処理を行います。
+The watchdog performs the following steps every 60 seconds.
 
-1. 起動から `MAX_HOURS` 時間が経過していれば、自動停止の処理に入ります。
-2. `nvidia-smi` で GPU 使用率を取得します。
-3. 使用率が 5% 以上なら、未使用時間のカウントを 0 に戻します。
-4. 使用率が 5% 未満なら、カウントを 1 増やします。
-5. カウントが `IDLE_LIMIT_MIN` に達したら、自動停止の処理に入ります。
+1. If `MAX_HOURS` hours have elapsed since startup, it begins the automatic stop procedure.
+2. It retrieves GPU utilization with `nvidia-smi`.
+3. If GPU utilization is 5% or higher, it resets the idle time counter to 0.
+4. If GPU utilization is below 5%, it increments the counter by 1.
+5. If the counter reaches `IDLE_LIMIT_MIN`, it begins the automatic stop procedure.
 
-GPU 使用率を取得できなかった場合は 0% として扱います。
+If the watchdog cannot retrieve GPU utilization, it treats it as 0%.
 
-### 自動停止の処理
+### How the watchdog stops the instance
 
-自動停止には、インスタンス側で用意されている ID と API キーを使います。
+For an automatic stop, the watchdog uses the ID and API key available on the instance.
 
-| 項目 | vast.ai | RunPod |
+| Item | vast.ai | RunPod |
 |---|---|---|
-| インスタンスの ID | `CONTAINER_ID` | `RUNPOD_POD_ID` |
-| インスタンス用のキー | `CONTAINER_API_KEY` | `RUNPOD_API_KEY` |
-| 停止の要求 | `PUT /v0/instances/{id}/` | `POST /v2/pods/{id}/action` |
-| 停止の要求の本文 | `{"state":"stopped"}` | `{"action":"stop"}` |
-| 停止要求の成功判定 | HTTP 200 で `success` が `true` | HTTP 200 |
-| 破棄の要求 | `DELETE /v0/instances/{id}/` | `DELETE /v2/pods/{id}` |
-| 破棄要求の成功判定 | HTTP 200 で `success` が `true` | HTTP 204 |
+| Instance ID | `CONTAINER_ID` | `RUNPOD_POD_ID` |
+| Instance API key | `CONTAINER_API_KEY` | `RUNPOD_API_KEY` |
+| Stop request | `PUT /v0/instances/{id}/` | `POST /v2/pods/{id}/action` |
+| Stop request body | `{"state":"stopped"}` | `{"action":"stop"}` |
+| Successful stop request | HTTP 200 with `success` set to `true` | HTTP 200 |
+| Destroy request | `DELETE /v0/instances/{id}/` | `DELETE /v2/pods/{id}` |
+| Successful destroy request | HTTP 200 with `success` set to `true` | HTTP 204 |
 
-RunPod のインスタンス内の `RUNPOD_API_KEY` は、そのインスタンス用のキーです。手元の PC で同じ名前の環境変数に指定できるアカウントの API キーとは別のものです。
+The `RUNPOD_API_KEY` on a RunPod instance is specific to that instance. It is separate from the account API key you can set in the environment variable of the same name on your PC.
 
-手元の PC に保存した API キーをインスタンスに渡す必要はありません。
+You do not need to pass the API key stored on your PC to the instance.
 
-停止の要求を送った後もウォッチドッグが動いていれば、30 秒間隔で処理を繰り返します。10 回目以降は破棄も試みます。
+If the watchdog is still running after sending a stop request, it repeats the procedure at 30-second intervals. Starting with the 10th attempt, it also tries to destroy the instance.

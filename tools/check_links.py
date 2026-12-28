@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""README.md と docs/*.md の中のリンク先(ファイルと見出し)が実在するかを確かめる。
+"""README と docs の中のリンク先(ファイルと見出し)が実在するかを確かめる。
 
 MkDocs の検査は日本語の見出しへのリンク切れを見つけないので、これで補う。
+英語のページ(X.md)と日本語のページ(X.ja.md)が対になっていることと、
+リンクが同じ言語のページを指していることも確かめる。
 使い方: python3 tools/check_links.py   (リポジトリの直下で実行する。問題があれば 1 で終わる)
 """
 import glob
@@ -33,9 +35,29 @@ def anchors(path: str) -> set:
     return found
 
 
+def is_ja(path: str) -> bool:
+    return path.endswith(".ja.md")
+
+
+def unpaired() -> list:
+    """英語か日本語の片方しかないページ。"""
+    pages = ["README.md", "README.ja.md"] + glob.glob("docs/*.md")
+    missing = []
+    for p in pages:
+        other = p[: -len(".ja.md")] + ".md" if is_ja(p) else p[: -len(".md")] + ".ja.md"
+        if not os.path.exists(other):
+            missing.append(other)
+    return sorted(set(missing))
+
+
 def main() -> int:
     bad = 0
-    for src in ["README.md"] + sorted(glob.glob("docs/*.md")):
+    for path in unpaired():
+        print(f"{path}: 対になる言語のページがありません")
+        bad += 1
+    for src in ["README.md", "README.ja.md"] + sorted(glob.glob("docs/*.md")):
+        if not os.path.exists(src):
+            continue  # 上で報告済み
         in_fence = False
         with open(src, encoding="utf-8") as f:
             lines = f.readlines()
@@ -51,6 +73,9 @@ def main() -> int:
                 dest = os.path.normpath(os.path.join(os.path.dirname(src), path)) if path else src
                 if not os.path.exists(dest):
                     print(f"{src}:{n}: リンク先のファイルがありません: {target}")
+                    bad += 1
+                elif dest.endswith(".md") and is_ja(dest) != is_ja(src) and not os.path.basename(dest).startswith("README"):
+                    print(f"{src}:{n}: 別の言語のページを指しています: {target}")
                     bad += 1
                 elif frag and dest.endswith(".md") and frag not in anchors(dest):
                     print(f"{src}:{n}: リンク先の見出しがありません: {target}")

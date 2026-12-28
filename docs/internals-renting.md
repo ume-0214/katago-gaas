@@ -1,171 +1,171 @@
-# GPU を借りる処理
+# How katago-gaas rents a GPU
 
-新しく GPU を借りるときの検索条件と、借りる要求の扱いです。
+This page describes the search criteria for new GPU rentals and how katago-gaas handles rental requests.
 
-## 新しく借りるときの検索条件
+## Search criteria for new rentals
 
-| 項目 | vast.ai | RunPod |
+| Item | vast.ai | RunPod |
 |---|---|---|
-| 検索先 | `POST /v0/bundles/` | `GET /v2/catalog/gpus` |
-| 候補の単位 | 貸し出しの候補ごと | GPU の種類ごと |
-| GPU の数 | 1 | 1 |
-| 対象 | 条件を満たすマシン | Secure Cloud だけ |
-| GPU 料金の上限 | `MAX_PRICE` | `MAX_PRICE` |
-| ディスク料金の上限 | `MAX_STORAGE_PRICE` | 指定しません。 |
-| 国の除外 | `EXCLUDE_COUNTRIES` | 指定しません。 |
-| 停止しても残るディスクの下限 | 8 GB | 10 GB |
+| Search endpoint | `POST /v0/bundles/` | `GET /v2/catalog/gpus` |
+| One candidate per | Rental offer | GPU model |
+| Number of GPUs | 1 | 1 |
+| Eligible machines | Machines that meet the criteria | Secure Cloud only |
+| Maximum hourly GPU rate | `MAX_PRICE` | `MAX_PRICE` |
+| Maximum disk rate | `MAX_STORAGE_PRICE` | Unspecified |
+| Countries to exclude | `EXCLUDE_COUNTRIES` | Unspecified |
+| Minimum disk size retained while stopped | 8 GB | 10 GB |
 
-GPU ごとの 1 時間あたりの料金の上限は、既定では次のとおりです。
+The default maximum hourly GPU rates are as follows.
 
 | GPU | vast.ai | RunPod |
 |---|---:|---:|
-| `RTX 3090`（既定） | 0.30 ドル | 0.60 ドル |
-| `RTX 4090` | 0.60 ドル | 1.00 ドル |
-| `RTX 5090` | 0.90 ドル | 1.60 ドル |
+| `RTX 3090` (default) | $0.30 | $0.60 |
+| `RTX 4090` | $0.60 | $1.00 |
+| `RTX 5090` | $0.90 | $1.60 |
 
-設定項目は `katago-gaas.ini` の[料金とマシンの条件](settings.md#料金とマシンの条件)で説明しています。
+For details on these settings in `katago-gaas.ini`, see [Pricing and machine requirements](settings.md#pricing-and-machine-requirements).
 
-### vast.ai の検索条件
+### Search criteria for vast.ai
 
-vast.ai の `/v0/bundles/` に送る主な検索条件です。
+The following table lists the main search criteria sent to `/v0/bundles/` on vast.ai.
 
-| API の項目 | 既定の条件 | 変更できる設定 |
+| API field | Default criterion | Configurable setting |
 |---|---|---|
 | `type` | `on-demand` | — |
 | `verified` | `true` | — |
 | `external` | `false` | — |
 | `rentable` | `true` | — |
-| `gpu_name` | `RTX 3090` または `RTX 3090 Ti` | `GPU`（`GPU_NAMES` の指定を優先） |
+| `gpu_name` | `RTX 3090` or `RTX 3090 Ti` | `GPU` (`GPU_NAMES` takes precedence if specified) |
 | `num_gpus` | 1 | — |
-| `reliability` | 0.99 より大きい | — |
-| `disk_space` | 8 GB 以上 | `DISK_GB`（下限） |
+| `reliability` | Greater than 0.99 | — |
+| `disk_space` | At least 8 GB | `DISK_GB` (minimum) |
 | `allocated_storage` | 8 GB | `DISK_GB` |
-| `inet_down` | 200 以上 | — |
-| `direct_port_count` | 1 以上 | — |
-| `cuda_max_good` | 12.8 以上 | — |
+| `inet_down` | At least 200 | — |
+| `direct_port_count` | At least 1 | — |
+| `cuda_max_good` | At least 12.8 | — |
 | `cpu_arch` | `amd64` | — |
-| `dph_total` | GPU ごとの上限以下 | `GPU`（`MAX_PRICE` の指定を優先） |
-| `storage_cost` | 0.25 ドル/GB・月以下 | `MAX_STORAGE_PRICE` |
-| `geolocation` | `CN` を除外 | `EXCLUDE_COUNTRIES` |
+| `dph_total` | At or below the maximum rate for the GPU | `GPU` (`MAX_PRICE` takes precedence if specified) |
+| `storage_cost` | At most $0.25/GB per month | `MAX_STORAGE_PRICE` |
+| `geolocation` | Exclude `CN` | `EXCLUDE_COUNTRIES` |
 
-`DISK_GB` に 8 未満の値を指定すると、8 に切り上げます。
+If you set `DISK_GB` to a value below 8, katago-gaas raises it to 8.
 
-### RunPod の検索条件
+### Search criteria for RunPod
 
-`GET /v2/catalog/gpus` に `product=POD` と `include=AVAILABILITY` を指定し、GPU の一覧と空き状況を取得します。
+katago-gaas sends `GET /v2/catalog/gpus` with `product=POD` and `include=AVAILABILITY` to retrieve the GPU list and GPU availability.
 
-次の条件を満たす GPU を候補にします。
+GPUs that meet the following criteria qualify as candidates.
 
-| 項目 | 条件 |
+| Item | Criterion |
 |---|---|
-| GPU の名前 | `GPU` または `GPU_NAMES` で指定した名前と一致する |
+| GPU name | Matches a name specified by `GPU` or `GPU_NAMES` |
 | `secure` | `true` |
-| `price.secure` | 0 より大きく、`MAX_PRICE` 以下 |
-| `availability` | `NONE` 以外 |
+| `price.secure` | Greater than 0 and at or below `MAX_PRICE` |
+| `availability` | Any value except `NONE` |
 
-`NVIDIA GeForce RTX 4090` のような GPU の ID は、先頭の `NVIDIA ` と `GeForce ` を取り除いて `RTX 4090` として照合します。カタログの `name` も照合します。
+For GPU IDs such as `NVIDIA GeForce RTX 4090`, katago-gaas removes the leading `NVIDIA ` and `GeForce ` and matches the result against `RTX 4090`. It also checks the `name` field in the catalog.
 
-貸し出し元のマシンは選べません。候補は GPU の種類ごとに 1 件です。
+You cannot choose the host machine. There is 1 candidate per GPU model.
 
-### 候補を試す順序
+### How katago-gaas ranks and tries candidates
 
-1. vast.ai では、検索結果から `bad_machines.txt` に記録されたマシンのうち、除外期間中のものを除きます。
-2. 残った候補を、次の式で計算した月額の見込みが安い順に並べます。
+1. On vast.ai, katago-gaas removes machines listed in `bad_machines.txt` from the search results if their exclusion period is still in effect.
+2. It sorts the remaining candidates in order of increasing estimated monthly cost, calculated using the following formula.
 
     ```text
-    月額の見込み
-     = 1 時間あたりの GPU 料金 × 月あたりの想定利用時間
-     + 1 GB あたりのディスク月額 × ディスク容量
+    Estimated monthly cost
+     = Hourly GPU rate × Expected monthly usage in hours
+     + Monthly disk rate per GB × Disk size
     ```
 
-    月あたりの想定利用時間（`USAGE_HOURS_PER_MONTH`）は、既定で 20 時間です。
+    Expected monthly usage in hours (`USAGE_HOURS_PER_MONTH`) defaults to 20 hours.
 
-3. 上位 3 件までを順に試します。
+3. It tries up to the top 3 candidates in order.
 
-RunPod では、停止中のボリュームの単価に 1 GB あたり月 0.20 ドルを使います。候補のディスク料金が同じなので、GPU の時間料金が安い順になります。
+For RunPod, katago-gaas uses a rate of $0.20 per GB per month for a volume while the instance is stopped. All candidates have the same disk charges, so katago-gaas tries them in order of increasing hourly GPU rate.
 
-### 準備に失敗したマシンの扱い
+### How katago-gaas handles machines where setup failed
 
-vast.ai で新しく借りたインスタンスの準備にマシン側の原因で失敗すると、そのマシンの ID と時刻を `bad_machines.txt` に記録します。
+If setup fails on a newly rented vast.ai instance because of a problem on the machine, katago-gaas records the machine ID and timestamp in `bad_machines.txt`.
 
-- 時刻のある記録は、記録から 14 日間、そのマシンを候補から外します。
-- 時刻のない記録は、期限を設けずにそのマシンを候補から外します。
+- For records with a timestamp, katago-gaas excludes the machine from consideration for 14 days from the recorded time.
+- For records without a timestamp, katago-gaas excludes the machine from consideration indefinitely.
 
-RunPod の候補には貸し出し元のマシンの ID がないため、マシンの記録や除外は行いません。
+RunPod candidates have no host machine ID, so katago-gaas does not record or exclude machines.
 
-### インスタンスを借りる要求
+### Instance rental requests
 
-| 項目 | vast.ai | RunPod |
+| Item | vast.ai | RunPod |
 |---|---|---|
 | API | `PUT /v0/asks/{id}/` | `POST /v2/pods` |
-| 既定のイメージ | `nvidia/cuda:12.8.1-cudnn-runtime-ubuntu22.04` | `runpod/pytorch:2.8.0-py3.11-cuda12.8.1-cudnn-devel-ubuntu22.04` |
-| 起動スクリプト | `onstart` に渡します。 | コンテナの最初のコマンドとして `cmd` に渡します。 |
-| SSH の公開鍵 | 初期設定でアカウントに登録します。 | `env` の `PUBLIC_KEY` に渡します。 |
+| Default image | `nvidia/cuda:12.8.1-cudnn-runtime-ubuntu22.04` | `runpod/pytorch:2.8.0-py3.11-cuda12.8.1-cudnn-devel-ubuntu22.04` |
+| Startup script | Passed in `onstart`. | Passed in `cmd` as the first command the container runs. |
+| SSH public key | Added to the account during initial setup. | Passed in `PUBLIC_KEY` under `env`. |
 
-RunPod に送る主な項目は次のとおりです。
+The following table lists the main fields sent to RunPod.
 
-| 項目 | 内容 |
+| Field | Value |
 |---|---|
 | `name` | `KATAGO_LABEL` |
 | `image` | `KATAGO_IMAGE` |
-| `gpu.id` | カタログから選んだ GPU の ID |
+| `gpu.id` | ID of the GPU selected from the catalog |
 | `gpu.count` | `1` |
 | `cloud` | `SECURE` |
-| `disk` | `10`（コンテナ用、GB） |
-| `mounts.persistent.size` | `DISK_GB`（既定 10 GB。10 未満は 10 に切り上げます。） |
+| `disk` | `10` (container disk, in GB) |
+| `mounts.persistent.size` | `DISK_GB` (defaults to 10 GB. Values below 10 are raised to 10.) |
 | `mounts.persistent.path` | `/workspace` |
 | `ports` | `["22/tcp"]` |
-| `env.PUBLIC_KEY` | 手元の SSH の公開鍵と `katago-gaas` というコメント |
-| `cmd` | `bash`、`-c`、起動スクリプトとそれに続く `exec /start.sh` の 3 要素の配列 |
+| `env.PUBLIC_KEY` | The SSH public key from your PC with the comment `katago-gaas` |
+| `cmd` | An array of 3 elements containing `bash`, `-c`, and the startup script followed by `exec /start.sh` |
 
-RunPod の起動スクリプトの処理が終わると、イメージ本来の `/start.sh` に進みます。
+When the RunPod startup script finishes, execution continues with the image's original `/start.sh`.
 
-## 借りる要求の結果が不明なときの扱い
+## How katago-gaas handles unknown rental outcomes
 
-GPU を借りる要求の結果を、次の 3 通りに分けます。
+katago-gaas classifies the outcome of a GPU rental request into 3 categories.
 
-| 判定 | vast.ai | RunPod |
+| Outcome | vast.ai | RunPod |
 |---|---|---|
-| 成功 | HTTP 2xx で、JSON の `success` が `true` かつ有効な `new_contract` がある | HTTP 2xx で、JSON に有効な `id` がある |
-| 拒否 | JSON オブジェクトとして読める HTTP 4xx、または HTTP 2xx で `success` が `false` | JSON オブジェクトとして読める HTTP 4xx |
-| 不明 | 通信の失敗、HTTP 5xx、読めない応答、成功を示していても ID がない場合など | 通信の失敗、HTTP 5xx、読めない応答、有効な ID がない場合など |
+| Success | HTTP 2xx with `success` set to `true` and a valid `new_contract` in the JSON response | HTTP 2xx with a valid `id` in the JSON response |
+| Rejection | HTTP 4xx with a response that parses as a JSON object, or HTTP 2xx with `success` set to `false` | HTTP 4xx with a response that parses as a JSON object |
+| Unknown | Communication failure, HTTP 5xx, an unreadable response, a response indicating success but missing an ID, or similar issues | Communication failure, HTTP 5xx, an unreadable response, a missing or invalid ID, or similar issues |
 
-| 判定 | 次の処理 |
+| Outcome | Next step |
 |---|---|
-| 成功 | 取得した ID で起動を確認します。 |
-| 拒否 | 次の候補があれば試します。RunPod では応答の要約も表示します。 |
-| 不明 | 次の候補を借りずに、一覧を確認します。 |
+| Success | Uses the returned ID to check that the instance has started. |
+| Rejection | Tries the next candidate if available. On RunPod, also displays a summary of the response. |
+| Unknown | Checks the instance list without renting the next candidate. |
 
-### 要求を送る前後の処理
+### What happens before and after a rental request
 
-- **要求を送る前**に、時刻と候補の ID を次のファイルの 1 行目に保存します。すでにある KataGo 用のインスタンスを残して借りる場合は、2 行目にその ID を `known abcd1234efgh56,wxyz5678ijkl90` のように記録します。記録を書き込めない場合は、要求を送りません。
-- **要求を送った後**は、中断の指示があっても、応答を受け取る処理を途中で打ち切りません。
+- **Before sending the request**, katago-gaas saves the timestamp and candidate ID on the first line of the file listed below. If it keeps existing KataGo instances while renting a new one, it records their IDs on the second line in the format `known abcd1234efgh56,wxyz5678ijkl90`. If it cannot write the record, it does not send the request.
+- **After sending the request**, katago-gaas waits for the full response even if it receives an instruction to interrupt the operation.
 
 | vast.ai | RunPod |
 |---|---|
 | `pending_create.txt` | `pending_create_runpod.txt` |
 
-借りる要求が拒否された場合や、結果が不明な場合は、応答の記録を `last_create_error.log` に保存します。このファイルは両方のサービスで共通です。
+If the provider rejects a rental request or the outcome is unknown, katago-gaas saves a record of the response in `last_create_error.log`. Both providers share this file.
 
-### 結果が不明な場合の処理
+### How katago-gaas checks whether a rental succeeded
 
-1. 約 10 秒おきに最大 6 回、インスタンスの一覧を確認します。
-2. 対象のラベルで、`known` にない ID が見つかれば、そのインスタンスを使って準備を続けます。要求前からあったものだけが見えている間は、結果は不明のままです。
-3. 見つからなければ、新しく借りる処理を中止します。
-4. 後始末の際に 15 秒待ち、対象のラベルで、要求前にはなかったものだけを破棄しようとします。
+1. katago-gaas checks the instance list up to 6 times at intervals of about 10 seconds.
+2. If it finds an instance with the target label and an ID missing from `known`, it continues setup on that instance. The outcome remains unknown as long as only instances that existed before the request are visible.
+3. If it finds no such instance, it cancels the new rental process.
+4. During cleanup, it waits 15 seconds and tries to destroy only instances with the target label that did not exist before the request.
 
-### 記録の扱いと有効期間
+### How long katago-gaas keeps rental request records
 
-| 場合 | 借りる要求の記録の扱い |
+| Situation | How katago-gaas handles the rental request record |
 |---|---|
-| 結果が判明した | 記録を削除します。 |
-| 結果が分からないまま終了した | 記録を残します。 |
+| The outcome is known | Deletes the record. |
+| katago-gaas exits while the outcome is still unknown | Keeps the record. |
 
-記録の有効期間は 10 分です。記録が有効で、要求の結果が分からない間は、そのサービスで次のように扱います。
+The record has a validity period of 10 minutes. While the record is valid and the rental outcome remains unknown, katago-gaas handles that provider as follows.
 
-- 新しく GPU を借りることも、停止中のインスタンスを再開することもしません。予備をオフに戻しても、`known` に記録されたものは再開しません。
-- 一覧が空の場合も、要求前からあったものしか見えない場合も、課金が発生していないとは判断しません。
+- It neither rents a new GPU nor resumes a stopped instance. Even if you disable spare instances, it does not resume instances listed in `known`.
+- It does not assume that no charges apply if the list is empty or shows only instances that existed before the request.
 
-予備を使う設定で起動しようとすると、「確認が取れるまで、起動する操作はできません。」と表示します。
+If you try to start an instance with spare instances enabled, katago-gaas displays `確認が取れるまで、起動する操作はできません。` (*You cannot start an instance until the rental outcome is confirmed.*).
 
-10 分を過ぎると記録は無効になります。期限が過ぎたこと自体は、サービス側で課金が発生していないことの確認にはなりません。
+The record expires after 10 minutes. Expiration alone does not confirm that the provider is no longer charging you.

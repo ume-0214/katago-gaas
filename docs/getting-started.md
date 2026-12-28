@@ -1,130 +1,132 @@
-# セットアップ
+# Setup
 
-## 動作環境
+## System requirements
 
-| 項目 | 内容 |
+| Item | Details |
 |---|---|
-| 対応 OS | Windows |
-| 動作を確認した環境 | Windows 11（64 bit） |
+| Supported operating system | Windows |
+| Tested environment | Windows 11 (64-bit) |
 
-## 対応サービス
+## Supported providers
 
-| サービス | アカウントの作成 | チャージ | 備考 |
+| Provider | Create an account | Add funds | Notes |
 |---|---|---|---|
-| vast.ai | [vast.ai](https://vast.ai/) | [Billing ページ](https://cloud.vast.ai/billing/) | |
-| RunPod | [RunPod](https://www.runpod.io/) | [Billing ページ](https://console.runpod.io/user/billing) | RunPod のデータセンターにある Secure Cloud の GPU だけを借ります。Community Cloud は使いません。 |
+| vast.ai | [vast.ai](https://vast.ai/) | [Billing page](https://cloud.vast.ai/billing/) | |
+| RunPod | [RunPod](https://www.runpod.io/) | [Billing page](https://console.runpod.io/user/billing) | katago-gaas rents only Secure Cloud GPUs in RunPod data centers. It does not use Community Cloud. |
 
-使うサービスのアカウントを作り、残高をチャージしてください。
+Create an account with the provider you want to use and add funds.
 
-## 事前準備
+## What you need before you start
 
-手元の PC には次のものを用意してください。
+Make sure you have the following on your PC.
 
-| 用意するもの | 説明 |
+| What you need | Description |
 |---|---|
-| LizzieYzy | 同梱していないので、[LizzieYzy の配布ページ](https://github.com/yzyray/lizzieyzy/releases)から Java 同梱の `windows64.with.java` 版をダウンロードして展開してください。確認に使った版は 2.5.3 です。 |
-| OpenSSH クライアント | Windows 11 標準の機能です。借りたマシンに接続するために使います。 |
+| LizzieYzy | LizzieYzy is not bundled with katago-gaas. Download the `windows64.with.java` version, which includes Java, from the [LizzieYzy releases page](https://github.com/yzyray/lizzieyzy/releases) and extract it. The version used for testing was 2.5.3. |
+| **OpenSSH Client** (OpenSSH クライアント) | This is a built-in Windows 11 feature. katago-gaas uses it to connect to the rented machine. |
 
-SSH は、離れた場所にあるコンピューターと暗号化した通信をする仕組みです。接続の設定は katago-gaas が行います。
+SSH lets you communicate with a remote computer over an encrypted connection. katago-gaas configures the connection settings for you.
 
-OpenSSH クライアントでは、次の 2 つのファイルを使います。
+**OpenSSH Client** uses the following 2 files.
 
 - `C:\Windows\System32\OpenSSH\ssh.exe`
 - `C:\Windows\System32\OpenSSH\ssh-keygen.exe`
 
-入っていない場合は、Windows の「オプション機能」で「OpenSSH クライアント」を追加してください。
+If these files are missing, add **OpenSSH Client** under **Optional features** (オプション機能) in Windows.
 
-手元の PC に KataGo を入れる必要はありません。WSL やサービスごとのコマンドも不要です。
+You do not need to install KataGo on your PC. You also do not need WSL or provider-specific commands.
 
-## 入手と初回の起動
+## Download and run katago-gaas for the first time
 
-1. [Releases](https://github.com/ume-0214/katago-gaas/releases) から `katago-gaas.exe` をダウンロードします。
-2. `katago-gaas.exe` を使いたい場所に置きます。
-3. ダブルクリックすると「katago-gaas」というウィンドウが開きます。
+1. Download `katago-gaas.exe` from [Releases](https://github.com/ume-0214/katago-gaas/releases).
+2. Put `katago-gaas.exe` in the folder of your choice.
+3. Double-click it to open the **katago-gaas** window.
 
-インストーラーはありません。katago-gaas 本体は exe ファイル 1 つです。
+There is no installer. katago-gaas is a single standalone executable.
 
-### Windows の警告について
+### What to do if Windows warns you or blocks the app
 
-配布する exe には、発行元を証明するコード署名がありません。
+The distributed executable has no code signature to verify the publisher.
 
-| Windows の機能 | ダウンロードした exe を実行したときの動作 |
+| Windows feature | What happens when you run the downloaded executable |
 |---|---|
-| SmartScreen | 警告を表示することがあります。 |
-| Windows 11 の「スマート アプリ コントロール」 | オンの PC では、実行がブロックされることがあります。 |
+| SmartScreen | It may display a warning. |
+| **Smart App Control** (スマート アプリ コントロール) in Windows 11 | If enabled on your PC, it may block the executable from running. |
 
-動作確認に使った PC では、次のメッセージが表示されました。
+The following message appeared on the PC used for functional testing.
 
 > 組織の Device Guard ポリシーによってブロックされました
+>
+> *Blocked by your organization's Device Guard policy*
 
-スマート アプリ コントロールは、一度オフにすると、Windows を初期化または再インストールしない限りオンに戻せない場合があります。
+Once you turn off **Smart App Control**, you may need to reset or reinstall Windows to turn it back on.
 
-[Microsoft の説明](https://support.microsoft.com/ja-jp/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)を確認のうえ、オフにするかどうかはご自身で判断してください。
+Read [Microsoft's guidance](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions) and decide for yourself whether to turn it off.
 
-ソースコードを確認して、自分で exe を作ることもできます。手順は「[ビルドとテスト](development.md#ビルドとテスト)」にあります。
+You can also review the source code and build the executable yourself. For instructions, see [Build and test katago-gaas](development.md#build-and-test-katago-gaas).
 
-## 初期設定
+## Initial setup
 
-1. LizzieYzy を開いている場合は、先に閉じます。
-2. katago-gaas の「サービス:」で vast.ai または RunPod を選びます。既定は vast.ai です。
-3. 右上の青い歯車のボタン（初期設定をする）か、下部の「初期設定」を押します。
+1. If LizzieYzy is open, close it first.
+2. In katago-gaas, select **vast.ai** or **RunPod** from **Provider** (サービス:). The default is **vast.ai**.
+3. Click the blue gear button, **Run initial setup** (初期設定をする), in the upper right or **Initial setup** (初期設定) at the bottom.
 
-次の 3 つの設定が始まります。
+This starts the following 3 setup steps.
 
-**両方のサービスを使う場合は、サービスごとに API キーの入力が必要です。** 一方の初期設定が終わったら、「サービス:」でもう一方を選び、初期設定をしてください。
+**If you use both providers, you must enter an API key for each.** After you finish initial setup for one provider, select the other provider from **Provider** and run initial setup again.
 
-### 1. API キーを入力する
+### Step 1 - Enter your API key
 
-API キーは、katago-gaas があなたのアカウントで GPU を借りたり、停止したりするための文字列です。
+An API key is a string of characters that lets katago-gaas rent and stop GPUs using your account.
 
-![RunPod の API キーを入力するウィンドウ](images/screenshot-apikey.png)
+![Window for entering a RunPod API key](images/screenshot-apikey.png)
 
-1. 「キーのページを開く」を押します。
-2. ブラウザーで開いたページで API キーを作ります。
-3. 作ったキーをコピーして、katago-gaas の入力欄に貼り付けます。
-4. 「OK」を押します。
+1. Click **Open API keys page** (キーのページを開く).
+2. Create an API key on the page that opens in your browser.
+3. Copy the key you created and paste it into the input field in katago-gaas.
+4. Click **OK**.
 
-| 項目 | vast.ai | RunPod |
+| Item | vast.ai | RunPod |
 |---|---|---|
-| API キーを作る場所 | [Keys ページ](https://cloud.vast.ai/manage-keys/) | [Settings](https://console.runpod.io/user/settings) → API Keys |
-| キーの確認 | 残高を取得します。 | インスタンスの一覧、GPU の一覧、残高を取得できることを確かめます。 |
+| Where to create an API key | [Keys page](https://cloud.vast.ai/manage-keys/) | [Settings](https://console.runpod.io/user/settings) → API Keys |
+| How katago-gaas checks the key | It retrieves your balance. | It checks that it can retrieve the instance list, GPU list, and balance. |
 
-RunPod で API キーの権限を絞る場合は、次のように設定してください。
+To restrict the permissions of your RunPod API key, use the following settings.
 
-| 項目 | 権限 |
+| Item | Permissions |
 |---|---|
 | Pods | Read/Write |
 | Catalog | Read |
 | Billing | Read |
 
-キーはサービスごとに、この PC のあなたの Windows アカウントでだけ復号できる形で保存します。ほかの人には教えないでください。
+katago-gaas stores each provider's key so that only your Windows account on this PC can decrypt it. Do not share your keys with anyone.
 
-### 2. SSH の鍵を作る
+### Step 2 - Let katago-gaas generate an SSH key pair
 
-この操作は自動で進みます。
+This step runs automatically.
 
-katago-gaas は、借りたマシンに接続するための秘密鍵と公開鍵を用意します。すでに鍵がある場合は、その鍵を使います。
+katago-gaas prepares a private key and a public key to connect to the rented machine. If you already have an SSH key pair, katago-gaas uses it.
 
-| 項目 | vast.ai | RunPod |
+| Item | vast.ai | RunPod |
 |---|---|---|
-| 秘密鍵 | 手元の PC に保存します。 | 手元の PC に保存します。 |
-| 公開鍵 | 初期設定でアカウントに登録します。 | GPU を借りるときに渡します。アカウントへの登録は不要です。 |
+| Private key | Stored on your PC. | Stored on your PC. |
+| Public key | Registered with your account during initial setup. | Sent when you rent a GPU. You do not need to register it with your account. |
 
-両方のサービスで、同じ SSH の鍵を使えます。
+You can use the same SSH key pair for both providers.
 
-### 3. LizzieYzy に KataGo を登録する
+### Step 3 - Add KataGo to LizzieYzy
 
-1. katago-gaas が LizzieYzy のフォルダを探します。
-2. 「LizzieYzy が見つかりました。これを使いますか?」と表示されたら、フォルダを確認します。
-3. 自動で見つからなかった場合は、`lizzie-yzy` で始まり `.jar` で終わるファイルが入ったフォルダを選びます。
-4. エンジン「KataGo (katago-gaas)」の登録を確認する画面で「はい」を選びます。
+1. katago-gaas looks for the LizzieYzy folder.
+2. When you see `LizzieYzy が見つかりました。これを使いますか?` (*LizzieYzy was found. Use this folder?*), check the folder.
+3. If katago-gaas cannot find the folder automatically, select the folder containing a file whose name starts with `lizzie-yzy` and ends with `.jar`.
+4. Select **Yes** (はい) in the confirmation dialog to add the **KataGo (katago-gaas)** engine.
 
-エンジンとは、LizzieYzy から呼び出して局面を解析するプログラムのことです。
+An engine is a program that LizzieYzy calls to analyze a position.
 
-- ほかのエンジンが登録されている場合は、「KataGo (katago-gaas)」を起動時に使うかどうかを選べます。「いいえ」を選んだ場合は、解析するときに LizzieYzy のエンジンの一覧から選んでください。
-- エンジンの登録時に、LizzieYzy の設定ファイル `config.txt` を変更します。元のファイルがある場合は、変更前の内容を `config.txt.katago-gaas.bak` に 1 度だけ控えます。
-- 両方のサービスで同じエンジンを使います。サービスを切り替えるたびに登録し直す必要はありません。
+- If you have already added other engines, you can choose whether to use **KataGo (katago-gaas)** at startup. If you select **No** (いいえ), select the engine from the engine list in LizzieYzy when you want to analyze a game.
+- When adding the engine, katago-gaas modifies the LizzieYzy configuration file `config.txt`. If the file already exists, katago-gaas saves a one-time backup of its original contents as `config.txt.katago-gaas.bak`.
+- Both providers use the same engine. You do not need to add it again each time you switch providers.
 
-以前の名前「KataGo (vast.ai)」で登録済みの場合は、次に「起動」を押したときに「KataGo (katago-gaas)」に変わります。エンジンコマンドや、既定のエンジンの指定は変わりません。
+If you already added the engine under its previous name, **KataGo (vast.ai)**, the name changes to **KataGo (katago-gaas)** the next time you click **Start** (起動). The engine command and the default engine selection remain unchanged.
 
-初期設定が終わると、歯車のボタンが右向きの三角（起動）に変わります。初期設定だけでは GPU を借りません。
+When initial setup is complete, the gear button changes to a right-pointing triangle, **Start**. Initial setup alone does not rent a GPU.

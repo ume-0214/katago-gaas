@@ -1,135 +1,135 @@
-# 構成と処理の流れ
+# Architecture and workflow
 
-katago-gaas は Go の標準ライブラリだけで作られています。Windows のウィンドウやファイルの排他制御には、Windows API を使います。
+katago-gaas uses only the Go standard library. It uses the Windows API for windows and file locking.
 
-## 全体図
+## System diagram
 
 ```mermaid
 flowchart TB
-    subgraph PC["手元の Windows PC"]
+    subgraph PC["Your Windows PC"]
         KV["katago-gaas.exe"]
         LZ["LizzieYzy"]
         SSH["OpenSSH"]
     end
 
-    subgraph SERVICE["選んだサービス"]
-        API["vast.ai API<br>または RunPod REST API v2"]
-        subgraph INSTANCE["借りたインスタンス"]
-            WD["ウォッチドッグ"]
-            BOOT["vast.ai または RunPod の起動スクリプト"]
-            KG["KataGo とモデル"]
+    subgraph SERVICE["Selected provider"]
+        API["vast.ai API<br>or RunPod REST API v2"]
+        subgraph INSTANCE["Rented instance"]
+            WD["Watchdog"]
+            BOOT["vast.ai or RunPod startup script"]
+            KG["KataGo and model"]
         end
     end
 
-    OTHER["もう一方のサービスの API"]
-    SRC["配布元<br>GitHub<br>katagotraining.org"]
+    OTHER["Other provider's API"]
+    SRC["Download sources<br>GitHub<br>katagotraining.org"]
 
-    KV -->|起動して終了を待つ| LZ
-    KV -->|準備の確認・必要に応じて準備と試運転| SSH
-    BOOT -->|起動| WD
-    BOOT -->|印がなければ準備と試運転| KG
+    KV -->|Starts LizzieYzy and waits for it to exit| LZ
+    KV -->|Checks setup and sets up and tests KataGo if needed| SSH
+    BOOT -->|Starts| WD
+    BOOT -->|Runs setup and a test run if the marker is missing| KG
     LZ -->|GTP| SSH
-    KV -->|"HTTPS<br>借りる・停止・破棄"| API
-    KV -.->|"HTTPS<br>残っているインスタンスの確認"| OTHER
+    KV -->|"HTTPS<br>Rent, stop, destroy"| API
+    KV -.->|"HTTPS<br>Check for remaining instances"| OTHER
     SSH -->|SSH| KG
-    WD -->|自動停止の要求| API
-    KG -.->|"準備のときに取得<br>KataGo 本体とモデル"| SRC
+    WD -->|Requests an automatic stop| API
+    KG -.->|"Downloads during setup<br>KataGo executable and model"| SRC
 ```
 
-`SERVICE` に応じて、インスタンスの一覧取得、検索、起動、停止、破棄に使う API を切り替えます。
+The `SERVICE` setting determines which API katago-gaas uses to list, search for, start, stop, and destroy instances.
 
-| 項目 | vast.ai | RunPod |
+| Item | vast.ai | RunPod |
 |---|---|---|
 | `SERVICE` | `vastai` | `runpod` |
-| API の基底 URL | `https://console.vast.ai/api` | `https://api.runpod.io` |
-| インスタンスの一覧 | `GET /v1/instances/` | `GET /v2/pods` |
-| インスタンスの個別取得 | `GET /v0/instances/{id}/` | `GET /v2/pods/{id}` |
-| KataGo 用のものを見分ける項目 | `label` | `name` |
+| API base URL | `https://console.vast.ai/api` | `https://api.runpod.io` |
+| List instances | `GET /v1/instances/` | `GET /v2/pods` |
+| Retrieve an individual instance | `GET /v0/instances/{id}/` | `GET /v2/pods/{id}` |
+| Field that identifies KataGo instances | `label` | `name` |
 
-ウィンドウで状態を確認するときと、各コマンドの終わりに、もう一方のサービスも調べます。
+katago-gaas also checks the other provider when you check the status in the window and at the end of each command.
 
-| もう一方のサービスの状態 | 表示 |
+| Status of the other provider | What katago-gaas displays |
 |---|---|
-| API キーを設定していない | 調べません。何も表示しません。 |
-| 同じラベルのインスタンスが残っている | 注意を表示します（動作中か停止中かで文が変わります）。 |
-| API キーを設定しているのに、キーを読めない、または一覧を取得できない | 確認できなかったことを表示します。 |
+| No API key is configured | Skips the check and displays nothing. |
+| An instance with the same label remains | Displays a caution message. The wording depends on whether the instance is running or stopped. |
+| An API key is configured, but katago-gaas cannot read the key or retrieve the instance list | Reports that it could not check the status. |
 
-もう一方のサービスに対しては、停止や破棄を要求しません。
+katago-gaas sends no stop or destroy requests to the other provider.
 
-LizzieYzy と KataGo は、囲碁エンジンとの通信規約である GTP（Go Text Protocol）でやり取りします。GTP の入出力を SSH で中継します。
+LizzieYzy and KataGo communicate using GTP (Go Text Protocol), a protocol for communicating with Go engines. SSH relays GTP input and output.
 
-## 1 回の解析セッションの流れ
+## How an analysis session works
 
-1. `.session.lock` で解析セッションの二重起動を防ぎます。
-2. LizzieYzy のエンジン設定と起動プログラムを確認します。以前の登録名が残っていれば直します。
-3. SSH クライアントと秘密鍵の存在を確認します。
-4. `.start.lock` を取得して、起動処理の二重実行を防ぎます。
-5. 選んだサービスのインスタンス一覧を取得し、ラベルが一致するものを探します。
-6. インスタンスを用意し、SSH で KataGo とウォッチドッグを確認します。
-7. LizzieYzy を起動して、終了を待ちます。
-8. 終了または中断後に GPU の停止を要求し、結果を確認します。
+1. katago-gaas uses `.session.lock` to prevent a second analysis session from starting.
+2. It checks the LizzieYzy engine settings and launcher. It updates the engine name if the old name is still in use.
+3. It checks that the SSH client and private key exist.
+4. It acquires `.start.lock` to prevent concurrent startup processes.
+5. It retrieves the instance list from the selected provider and looks for instances with a matching label.
+6. It prepares an instance and checks KataGo and the watchdog over SSH.
+7. It starts LizzieYzy and waits for it to exit.
+8. After LizzieYzy exits or the session is interrupted, it requests a GPU stop and checks the result.
 
-`.session.lock`、`.start.lock`、中止の合図に使う `.cancel` は、両方のサービスで共通です。
+Both providers share `.session.lock`, `.start.lock`, and `.cancel`, which signals a cancellation.
 
-### 既存のインスタンスの扱い
+### How katago-gaas handles existing instances
 
-次の表は、予備を使わない場合の処理です。
+The following table describes what happens when spare instances are disabled.
 
-ラベルが一致するインスタンスが 1 件ある場合は、再開や使用の前に、GPU の名前が検索対象に含まれるかを調べます。名前が分からない場合は、種類が違うとは判断しません。
+If exactly 1 instance has a matching label, katago-gaas checks whether its GPU name is among the names in the search criteria before resuming or using it. If the GPU name is unknown, katago-gaas does not assume the GPU model differs.
 
-| 状態 | 処理 |
+| Status | Action |
 |---|---|
-| GPU の種類が違う | [GPU を切り替える](usage.md#gpu-を切り替える)かどうかを確認します。 |
-| 停止中 | 再開を要求します。 |
-| 動作中・起動中 | そのインスタンスを使います。 |
-| 停止処理中 | 最大 90 秒、停止を待ってから GPU の種類を確認します。 |
-| 使用できない状態 | 破棄を確認してから新しく借ります。 |
-| 同じラベルのものが複数ある | 起動処理を中止します。 |
-| 該当するものがない | 新しく借りる候補を探します。 |
+| Different GPU model | Asks whether to [switch GPUs](usage.md#switch-gpus). |
+| Stopped | Sends a resume request. |
+| Running or starting | Uses that instance. |
+| Stopping | Waits up to 90 seconds for the instance to stop, then checks the GPU model. |
+| Unusable | Confirms that the instance has been destroyed, then rents a new instance. |
+| Multiple instances with the same label | Cancels the startup process. |
+| No matching instances | Looks for candidates for a new rental. |
 
-RunPod の状態は、次のように読み替えます。
+katago-gaas interprets RunPod statuses as follows.
 
-| RunPod の `status` | katago-gaas での扱い |
+| RunPod `status` | How katago-gaas interprets it |
 |---|---|
-| `PROVISIONING`、`STARTING` | 起動中 |
-| `RUNNING` | 動作中 |
-| `EXITED` | 停止中 |
-| `ERROR` | 使用できない状態 |
-| `TERMINATED` | 破棄済み。インスタンス一覧から除きます。 |
+| `PROVISIONING`, `STARTING` | Starting |
+| `RUNNING` | Running |
+| `EXITED` | Stopped |
+| `ERROR` | Unusable |
+| `TERMINATED` | Destroyed. Excluded from the instance list. |
 
-### 予備のインスタンスを使う場合
+### How katago-gaas chooses an instance when spares are enabled
 
-`USE_SPARES=1` の場合は、どちらのサービスでも `start.go` の `runSpares` が同じラベルのインスタンスを次の順に扱います。
+When `USE_SPARES=1`, `runSpares` in `start.go` handles instances with the same label in the following order for both providers.
 
-1. 停止していないものが複数あれば、起動処理を中止します。1 台だけで、動作中か起動中なら、GPU の種類にかかわらず使います。停止処理中なら最大 90 秒待ちます。
-2. [借りる要求の結果が不明](internals-renting.md#借りる要求の結果が不明なときの扱い)なまま記録が有効なら、ここで中止します。
-3. 選んでいる GPU のものが停止中なら、`resumeSpare` で再開を試みます。再開を断られたら、ほかの種類を試します。どれも再開できなければ、`rentNew` で選んでいる GPU を新しく借ります。
-4. 選んでいる GPU のものがまだなければ、先に新しく借ります。候補がないか、どの候補でも準備できなかった場合に限り、ほかの種類の再開を試みます。
-5. RunPod では、新しく借りて準備が終わった後に、再開を断られたインスタンスのうち、借りた GPU と同じ種類のものだけを破棄します。
+1. If more than 1 instance has not stopped, it cancels the startup process. If only 1 has not stopped and it is running or starting, it uses that instance regardless of the GPU model. If the instance is stopping, it waits up to 90 seconds.
+2. If a record of an [unknown rental outcome](internals-renting.md#how-katago-gaas-handles-unknown-rental-outcomes) is still valid, it cancels startup at this point.
+3. If an instance with the selected GPU is stopped, it calls `resumeSpare` to try to resume it. If the provider rejects the resume request, it tries instances with other GPU models. If none can resume, it calls `rentNew` to rent a new instance with the selected GPU.
+4. If there is no instance with the selected GPU yet, it tries to rent a new instance first. It tries to resume instances with other GPU models only if there are no candidates or setup fails for every candidate.
+5. On RunPod, once setup finishes on a new instance, it destroys only those instances whose resume requests were rejected and whose GPU model matches the newly rented GPU.
 
-ほかの種類を試す順序は、1 時間あたりの GPU 料金が安い順です。料金が分からないものは最後に回します。
+katago-gaas tries the other GPU models in order of increasing hourly GPU rate. It tries instances with unknown rates last.
 
-1 台使えるようになれば、ほかのインスタンスは起動しません。残高不足や手元の PC の問題で中止した場合も、次の候補には進みません。
+Once 1 instance is ready, katago-gaas starts no other instances. It also stops trying candidates if it cancels startup because of insufficient funds or a problem on your PC.
 
-vast.ai では、再開を断られるたびに `resumeSpare` がその場で破棄します。破棄を確認できなければ、次の予備の再開も借り直しもせず、終了コード 1 を返します。
+On vast.ai, `resumeSpare` immediately destroys the instance each time the provider rejects a resume request. If it cannot confirm that the instance has been destroyed, it returns exit code 1 without trying to resume the next spare instance or rent a replacement instance.
 
-RunPod では、再開を断られたときに `GET /v2/pods/{id}` でそのインスタンスの状態を確かめます。
+On RunPod, when the provider rejects a resume request, katago-gaas checks the status of that instance with `GET /v2/pods/{id}`.
 
-| 個別に取得した結果 | 処理 |
+| Result of retrieving the individual instance | Action |
 |---|---|
-| 停止中 | そのまま残します。 |
-| すでにない | 再開の候補から外します。 |
-| それ以外、または取得に失敗 | 停止を要求して確認します。確認できなければ起動処理を中止し、後始末で再度停止を試みます。それでも停止を確認できなければ破棄を試みます。 |
+| Stopped | Keeps the instance as is. |
+| No longer exists | Excludes the instance from consideration for resume. |
+| Any other result, or retrieval failed | Requests a stop and checks the result. If it cannot confirm that the instance has stopped, it cancels startup and tries to stop the instance again during cleanup. If it still cannot confirm that the instance has stopped, it tries to destroy it. |
 
-### 再開を要求したとき
+### How providers handle resume requests
 
-| 項目 | vast.ai | RunPod |
+| Item | vast.ai | RunPod |
 |---|---|---|
-| 再開の要求 | `PUT /v0/instances/{id}/` に `{"state":"running"}` | `POST /v2/pods/{id}/action` に `{"action":"start"}` |
-| 再開の要求が通ったときの起動待ちの上限 | 既定で 120 秒 | 既定で 120 秒 |
-| GPU の空きがなく再開を断られた場合 | HTTP 200 でも応答の本文で判定します。起動を待たずに破棄します。 | HTTP 400 で断られたら、起動を待たずに次の処理に進みます。 |
+| Resume request | `PUT /v0/instances/{id}/` with `{"state":"running"}` | `POST /v2/pods/{id}/action` with `{"action":"start"}` |
+| Startup timeout after the provider accepts the resume request | 120 seconds by default | 120 seconds by default |
+| Resume request rejected because no GPUs are available | Checks the response body even for HTTP 200. Destroys the instance without waiting for startup. | If the provider rejects the request with HTTP 400, proceeds to the next step without waiting for startup. |
 
-vast.ai で再開を断られたときの応答には、次の項目が含まれていました。
+The response to a rejected resume request on vast.ai included the following fields.
 
 ```json
 {
@@ -139,66 +139,66 @@ vast.ai で再開を断られたときの応答には、次の項目が含まれ
 }
 ```
 
-`api.go` の `startQueued` は、`success` が `false` で `error` が `resources_unavailable` の場合に再開を断られたと判定します。`SetState` は `errStartRefused` を含むエラーを返します。
+`startQueued` in `api.go` treats the resume request as rejected if `success` is `false` and `error` is `resources_unavailable`. `SetState` returns an error that wraps `errStartRefused`.
 
-インスタンスの状態は停止中のままですが、要求は順番待ちに残ります。GPU が空くとひとりでに起動し、課金が始まります。順番待ちを取り消す方法は確認できていません。
+The instance status remains stopped, but the request remains queued. When a GPU becomes available, the instance starts automatically and charges begin. No way to cancel the queued request has been confirmed.
 
-| vast.ai で予備を使わない場合 | 処理 |
+| On vast.ai with spare instances disabled | Action |
 |---|---|
-| 再開を断られた | その場で破棄します。破棄を確認してから新しく借ります。 |
-| 再開の要求が通っても動作中にならない | `RESUME_TIMEOUT_SEC` の時間を待ちます。起動を確認できなければ破棄して借り直します。 |
-| 破棄を確認できない | 新しく借りずに終了コード 1 を返します。再開を断られたインスタンスは、後始末でもう一度破棄を試みます。 |
+| The provider rejects the resume request | Destroys the instance immediately. Confirms that the instance has been destroyed, then rents a new instance. |
+| The provider accepts the resume request, but the instance never reaches the running status | Waits for the time specified by `RESUME_TIMEOUT_SEC`. If it cannot confirm startup, it destroys the instance and rents a replacement instance. |
+| katago-gaas cannot confirm that the instance has been destroyed | Returns exit code 1 without renting a new instance. If the provider rejected the resume request, katago-gaas tries to destroy the instance again during cleanup. |
 
-RunPod では、停止中に同じホストの GPU をほかの利用者に取られると、Secure Cloud でも再開を断られることがあります。
+On RunPod, even Secure Cloud may reject a resume request if another user takes the GPU on the same host while the instance is stopped.
 
-RunPod の再開要求に対する応答は、次のように扱います。
+katago-gaas handles responses to RunPod resume requests as follows.
 
-| 応答 | 処理 |
+| Response | Action |
 |---|---|
-| HTTP 2xx | 起動と SSH の接続先を確認します。 |
-| HTTP 400 | 既定では破棄を確認して新しく借ります。予備を使う場合は、停止を確認して残し、次の候補を試します。 |
-| HTTP 402 | 残高不足として扱います。借り直さず、停止を確認し、チャージを案内します。 |
-| 通信の失敗など | 要求が通っている可能性があるので、起動を待って確認します。 |
+| HTTP 2xx | Checks that the instance has started and verifies the SSH endpoint. |
+| HTTP 400 | By default, confirms that the instance has been destroyed and rents a new instance. With spare instances enabled, confirms that the instance has stopped, keeps it, and tries the next candidate. |
+| HTTP 402 | Treats the response as insufficient funds. Confirms that the instance has stopped and prompts you to add funds without renting a replacement instance. |
+| Communication failure or similar issue | Waits for startup and checks the result because the provider may have accepted the request. |
 
-借り直した場合は、KataGo とモデルの準備からやり直します。
+When katago-gaas rents a replacement instance, it repeats setup from the beginning, starting with KataGo and the model.
 
-### GPU の種類が違うとき
+### What happens when GPU models differ
 
-次の確認は、予備を使わない場合に行います。
+The following confirmation applies when spare instances are disabled.
 
-| 切り替えの確認 | 処理 |
+| Response to the switch confirmation | Action |
 |---|---|
-| 「はい」 | 既存のインスタンスの破棄を確認してから、新しく借ります。 |
-| 「いいえ」 | 何も変更せず、終了コード 4 を返します。 |
-| コマンドで確認できない | 何も変更せず、終了コード 4 を返します。 |
+| **Yes** (はい) | Confirms that the existing instance has been destroyed, then rents a new instance. |
+| **No** (いいえ) | Makes no changes and returns exit code 4. |
+| The command cannot prompt for confirmation | Makes no changes and returns exit code 4. |
 
-「はい」を選んだ後は、次の 2 回、インスタンスの一覧を確認します。
+After you select **Yes**, katago-gaas checks the instance list twice.
 
-- **破棄する前**に、確認の間にインスタンスが変わっていないかを調べます。変わっていた場合は、何も変更せずに終了コード 4 を返します。
-- **破棄を確認した後**に、同じラベルのインスタンスがほかにないかを調べます。見つかった場合は、新しく借りません。
+- **Before destruction**, it checks whether the instance changed while waiting for confirmation. If it did, katago-gaas makes no changes and returns exit code 4.
+- **After confirming that the instance has been destroyed**, it checks for other instances with the same label. If it finds any, it does not rent a new instance.
 
-起動処理が終了コード 4 を返した場合は、解析セッションも停止や破棄をせずに終わります。
+If the startup process returns exit code 4, the analysis session also ends without stopping or destroying any instances.
 
-「いいえ」を選んだ場合やコマンドで確認できない場合は、動作中のインスタンスは動いたままになります。課金が続いていることを記録に表示します。
+If you select **No** or the command cannot prompt for confirmation, any running instance keeps running. The log indicates that charges continue.
 
-### 準備に失敗したとき
+### What happens when setup fails
 
-SSH で接続できない場合は、マシン側の失敗として扱います。
+katago-gaas treats an SSH connection failure as a problem on the machine.
 
-| 失敗の種類 | 処理 |
+| Type of failure | Action |
 |---|---|
-| 手元の PC が原因と判別できた（SSH の設定ファイルを書き込めないなど） | マシンを借り直さずに起動処理を中止します。 |
-| 再開したインスタンスに SSH で接続できない | 破棄を確認してから、予備を使う場合は次の候補に進みます。予備を使わない場合は新しく借ります。 |
-| 新しく借りたインスタンスに SSH で接続できない | 破棄を確認してから、次の候補があれば試します。 |
-| すでに動作中だったインスタンスに SSH で接続できない | マシンを借り直さずに起動処理を中止します。 |
+| katago-gaas identifies a problem on your PC, such as being unable to write the SSH configuration file | Cancels startup without renting a replacement instance. |
+| Cannot connect over SSH to a resumed instance | Confirms that the instance has been destroyed, then tries the next candidate if spare instances are enabled. Otherwise, rents a new instance. |
+| Cannot connect over SSH to a newly rented instance | Confirms that the instance has been destroyed, then tries the next candidate if available. |
+| Cannot connect over SSH to an instance that was already running | Cancels startup without renting a replacement instance. |
 
-### 起動処理を中断したとき
+### What happens when startup is interrupted
 
-vast.ai では、再開を要求した後に「停止」や Ctrl+C で中断しても、`requestStart` は応答を最後まで待ちます（最大 30 秒）。再開を断られたことを見逃さないためです。
+On vast.ai, even if you click **Stop** (停止) or press Ctrl+C to interrupt startup after a resume request, `requestStart` waits for the full response (up to 30 seconds). This ensures that it detects a rejected resume request.
 
-| 今回の起動処理で用意したインスタンス | 処理 |
+| Instance prepared during the current startup process | Action |
 |---|---|
-| 新しく借りて準備中のもの | 破棄を試みます。 |
-| vast.ai で再開を断られたもの | 停止中でも破棄を試みます。 |
-| RunPod で新しく借りて準備が終わり、同じ種類の古いインスタンスを破棄している間に中断した場合 | 新しく借りたものは停止を試みます。停止を確認できなければ破棄を試みます。 |
-| 再開したもの | 停止を試みます。停止を確認できなければ破棄を試みます。 |
+| Newly rented instance still in setup | Tries to destroy it. |
+| Instance whose resume request vast.ai rejected | Tries to destroy it even if it is stopped. |
+| Newly rented RunPod instance whose setup finished before an interruption while destroying an older instance with the same GPU model | Tries to stop the newly rented instance. If it cannot confirm that the instance has stopped, it tries to destroy it. |
+| Resumed instance | Tries to stop it. If it cannot confirm that the instance has stopped, it tries to destroy it. |

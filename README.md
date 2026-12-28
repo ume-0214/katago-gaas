@@ -1,141 +1,145 @@
 # katago-gaas
 
-katago-gaas は、Windows の PC から、GPU as a Service（時間貸しの GPU）の GPU で囲碁 AI の KataGo を動かし、LizzieYzy 経由で利用するためのツールです。
-LizzieYzy を閉じると、GPU を自動で停止します。
+English | [日本語](README.ja.md)
 
-![RunPod の RTX 4090 で解析中の katago-gaas のウィンドウ](docs/images/screenshot-main.png)
+katago-gaas lets you use the Go AI KataGo through LizzieYzy on your Windows PC. KataGo runs on a GPU rented by the hour (GPU as a Service).
+When you close LizzieYzy, katago-gaas automatically stops the GPU.
 
-## 対応サービス
+![The katago-gaas window during analysis on an RTX 4090 on RunPod](docs/images/screenshot-main.png)
 
-| サービス | 備考 |
+The window and its messages are in Japanese. This documentation quotes them as displayed and adds English translations.
+
+## Supported providers
+
+| Provider | Notes |
 |---|---|
 | [vast.ai](https://vast.ai/) | |
-| [RunPod](https://www.runpod.io/) | Secure Cloud だけを使います。 |
+| [RunPod](https://www.runpod.io/) | Only Secure Cloud is used. |
 
-使うサービスは、ウィンドウの「サービス:」で選びます。
+Select a provider from the **Provider** (サービス:) drop-down list in the window.
 
-## 料金と準備時間
+## Costs and startup times
 
-**停止中もディスク料金が掛かります。課金を完全に止めるには「破棄」を押してください。**
+**Disk charges still apply while the instance is stopped. To stop all charges, click Destroy (破棄).**
 
-| 項目 | vast.ai | RunPod |
+| Item | vast.ai | RunPod |
 |---|---|---|
-| 動作中 | GPU 料金とディスク料金 | GPU 料金とストレージ料金 |
-| 停止中 | ディスク料金 | ボリューム料金（10 GB で月 2.00 ドル） |
-| 破棄後 | 0 ドル | 0 ドル |
-| 新しく借りるときの準備時間の目安 | 1〜5 分程度 | 20 秒〜1 分程度 |
-| 再開できたときの準備時間の目安 | 1 分以内 | 10〜20 秒程度 |
+| Running | GPU charges and disk charges | GPU charges and storage charges |
+| Stopped | Disk charges | Volume charges ($2.00/month for 10 GB) |
+| After destruction | $0 | $0 |
+| Estimated startup time for a new rental | About 1–5 minutes | About 20 seconds to 1 minute |
+| Estimated startup time on a successful resume | Within 1 minute | About 10–20 seconds |
 
-GPU に空きがなく再開を断られると、既定では起動を待たずに破棄して新しく借ります。
+If the provider rejects the resume request because no GPUs are available, katago-gaas destroys the instance and rents a new one by default, without waiting for the original instance to start.
 
-料金の上限や準備時間の実測については、[料金と課金の注意](docs/billing.md)をご覧ください。
+For maximum rates and measured startup times, see [Costs and billing risks](docs/billing.md).
 
-## 動作環境
+## System requirements
 
-| 項目 | 内容 |
+| Item | Details |
 |---|---|
-| 対応 OS | Windows |
-| 動作を確認した環境 | Windows 11（64 bit） |
+| Supported operating system | Windows |
+| Tested environment | Windows 11 (64-bit) |
 
-## 事前準備
+## What you need before you start
 
-| 用意するもの | 説明 |
+| What you need | Description |
 |---|---|
-| 使うサービスのアカウントと残高 | [vast.ai](https://vast.ai/) または [RunPod](https://www.runpod.io/) でアカウントを作り、チャージします。 |
-| LizzieYzy | 同梱していません。[LizzieYzy の配布ページ](https://github.com/yzyray/lizzieyzy/releases)から Java 同梱の `windows64.with.java` 版をダウンロードして展開します。 |
-| OpenSSH クライアント | 借りたマシンに接続するための Windows 11 標準の機能です。入っていない場合は、Windows の「オプション機能」で追加します。 |
+| An account with funds on your chosen provider | Create an account on [vast.ai](https://vast.ai/) or [RunPod](https://www.runpod.io/) and add funds. |
+| LizzieYzy | LizzieYzy is not bundled with katago-gaas. Download the `windows64.with.java` version, which includes Java, from the [LizzieYzy releases page](https://github.com/yzyray/lizzieyzy/releases) and extract it. |
+| **OpenSSH Client** (OpenSSH クライアント) | This built-in Windows 11 feature lets you connect to the rented machine. If it is missing, add it under **Optional features** (オプション機能) in Windows. |
 
-手元の PC に KataGo を入れる必要はありません。
+You do not need to install KataGo on your PC.
 
-## セットアップ
+## Setup
 
-### 入手と初回の起動
+### Download and run katago-gaas for the first time
 
-1. [Releases](https://github.com/ume-0214/katago-gaas/releases) から `katago-gaas.exe` をダウンロードします。
-2. 使いたい場所に置き、ダブルクリックします。
+1. Download `katago-gaas.exe` from [Releases](https://github.com/ume-0214/katago-gaas/releases).
+2. Put it in the folder of your choice and double-click it.
 
-配布する exe には、発行元を証明するコード署名がありません。
-Windows が警告を表示したり、実行をブロックしたりすることがあります。
+The distributed executable has no code signature to verify the publisher.
+Windows may display a warning or block the executable from running.
 
-詳しくは[Windows の警告について](docs/getting-started.md#windows-の警告について)をご覧ください。
+For details, see [What to do if Windows warns you or blocks the app](docs/getting-started.md#what-to-do-if-windows-warns-you-or-blocks-the-app).
 
-### 初期設定
+### Initial setup
 
-LizzieYzy を閉じてから、次の操作をします。
+Close LizzieYzy before following these steps.
 
-1. 「サービス:」で vast.ai または RunPod を選び、右上の青い歯車のボタン（初期設定をする）か、下部の「初期設定」を押します。
-2. 「キーのページを開く」を押し、選んだサービスで作った API キーを貼り付けます。
-3. SSH の鍵が自動で用意されるまで待ちます。
-4. LizzieYzy のフォルダを確認し、「KataGo (katago-gaas)」の登録画面で「はい」を選びます。
+1. Select **vast.ai** or **RunPod** from **Provider**. Click the blue gear button, **Run initial setup** (初期設定をする), in the upper right or **Initial setup** (初期設定) at the bottom.
+2. Click **Open API keys page** (キーのページを開く) and paste the API key you created with the selected provider.
+3. Wait for katago-gaas to set up the SSH key pair automatically.
+4. Check the LizzieYzy folder and select **Yes** (はい) in the confirmation dialog to add **KataGo (katago-gaas)**.
 
-初期設定が終わると、歯車のボタンが右向きの三角（起動）に変わります。初期設定だけでは GPU を借りません。
+When initial setup is complete, the gear button changes to a right-pointing triangle, **Start** (起動). Initial setup alone does not rent a GPU.
 
-両方のサービスを使う場合は、それぞれの API キーを入力してください。
+If you use both providers, enter an API key for each.
 
-詳しい手順は[セットアップ](docs/getting-started.md)をご覧ください。
+For detailed instructions, see [Setup](docs/getting-started.md).
 
-## 使い方
+## How to use katago-gaas
 
-ウィンドウ右上のボタンは絵柄だけです。左から「起動」（緑の右向きの三角）、「停止」（赤い四角）、「破棄」（濃い灰色のごみ箱）です。
-マウスを載せると、ボタンの名前が表示されます。
+The buttons in the upper right of the window show only icons. From left to right, they are **Start** (green right-pointing triangle), **Stop** (停止) (red square), and **Destroy** (dark gray trash can).
+Hover over a button to see its name.
 
-### 起動
+### Start an analysis session
 
-1. 「サービス:」と「借りる GPU:」で[サービスと GPU を選びます](docs/usage.md#サービスを選ぶ)。
-2. 「起動」を押し、LizzieYzy が開くまで待ちます。
-3. 「エンジンを選択してください」と表示されたら、「KataGo (katago-gaas)」をダブルクリックします。
-4. LizzieYzy で解析したい棋譜を開きます。
+1. [Choose a provider and GPU](docs/usage.md#choose-a-provider) using **Provider** and **GPU to rent** (借りる GPU:).
+2. Click **Start** and wait for LizzieYzy to open.
+3. If you see `エンジンを選択してください` (*Select an engine*), double-click **KataGo (katago-gaas)**.
+4. Open the game record you want to analyze in LizzieYzy.
 
-どちらのサービスでも、再開できないときに[別の GPU の予備を使う](https://ume-0214.github.io/katago-gaas/usage/#予備のインスタンスを使う)こともできます。
+With either provider, you can also [use a spare instance with a different GPU](https://ume-0214.github.io/katago-gaas/usage/#use-spare-instances) if the selected instance cannot resume.
 
-**vast.ai では、予備を使う場合も、再開を断られたインスタンスをその場で破棄します。** 後からひとりでに起動して GPU の課金が始まるのを防ぐためです。
+**On vast.ai, katago-gaas immediately destroys an instance if the provider rejects the resume request, even when you use spare instances.** This prevents the instance from starting automatically later and incurring GPU charges.
 
-以前の名前「KataGo (vast.ai)」で登録済みの場合は、次に「起動」を押したときに名前だけが自動で変わります。
+If you already added the engine under its previous name, **KataGo (vast.ai)**, katago-gaas automatically updates only the name the next time you click **Start**.
 
-### 停止
+### Stop the GPU
 
-1. LizzieYzy を閉じます。
-2. katago-gaas に「停止中(GPU の課金なし)」と表示されるまで待ちます。
-3. katago-gaas のウィンドウを閉じます。続けて破棄する場合は、閉じずに次の手順へ進みます。
+1. Close LizzieYzy.
+2. Wait until katago-gaas displays `停止中(GPU の課金なし)` (*Stopped (no GPU charges)*).
+3. Close the katago-gaas window. If you also want to destroy the instance, leave the window open and continue to the next section.
 
-### 破棄
+### Destroy instances
 
-しばらく使わないときや、ディスク料金も止めたいときに使います。
+Use this option if you will not be using the instance for a while or want to stop disk charges as well.
 
-1. 「破棄」を押し、1 台なら確認画面で「はい」を選びます。2〜16 台なら、破棄するものを選んで「選んだものを破棄」を押します。
-2. すべて破棄した場合は「インスタンスなし(課金は発生していません)」と表示されるまで待ちます。
+1. Click **Destroy**. If you have 1 instance, select **Yes** in the confirmation dialog. If you have 2–16 instances, select the ones to destroy and click **Destroy selected instances** (選んだものを破棄).
+2. If you destroyed all instances, wait until you see `インスタンスなし(課金は発生していません)` (*No instances (no charges)*).
 
-借りたマシンのディスクは消えます。手元の PC にある LizzieYzy や棋譜は残ります。
+This deletes the disk on the rented machine. LizzieYzy and your game records remain on your PC.
 
-**サービスを切り替えても、切り替える前のインスタンスは停止も破棄もされません。** 両方を使った場合は、それぞれのサービスで状態を確かめてください。
+**Switching providers does not stop or destroy instances on the previous provider.** If you have used both providers, check the status on each one.
 
-## ドキュメント
+## Documentation
 
-[ドキュメントサイト](https://ume-0214.github.io/katago-gaas/)でも各ページを読めます。
+You can also read these pages on the [documentation site](https://ume-0214.github.io/katago-gaas/).
 
-- [セットアップ](docs/getting-started.md)
-- [基本操作](docs/usage.md)
-- [料金と課金の注意](docs/billing.md)
-- [トラブルシューティング](docs/troubleshooting.md)
-- [設定](docs/settings.md)
-- [ファイルの場所とアンインストール](docs/files.md)
-- [コマンドライン](docs/cli.md)
-- [構成と処理の流れ](docs/internals.md)
-- [GPU を借りる処理](docs/internals-renting.md)
-- [KataGo の準備とウォッチドッグ](docs/internals-instance.md)
-- [停止と破棄の確認](docs/internals-stopping.md)
-- [ビルドとテスト・確認状況](docs/development.md)
+- [Setup](docs/getting-started.md)
+- [Basic operations](docs/usage.md)
+- [Costs and billing risks](docs/billing.md)
+- [Troubleshooting](docs/troubleshooting.md)
+- [Settings](docs/settings.md)
+- [File locations and uninstallation](docs/files.md)
+- [Command line](docs/cli.md)
+- [Architecture and workflow](docs/internals.md)
+- [How katago-gaas rents a GPU](docs/internals-renting.md)
+- [KataGo setup and the watchdog](docs/internals-instance.md)
+- [How katago-gaas confirms stop and destroy operations](docs/internals-stopping.md)
+- [Build instructions and test coverage](docs/development.md)
 
-## 免責
+## Disclaimer
 
-katago-gaas の利用は自己責任でお願いします。
+Use katago-gaas at your own risk.
 
-GPU を借りると料金が掛かります。通信障害やプログラムの不具合などにより、GPU の停止やインスタンスの破棄ができない場合があります。
+Renting a GPU incurs charges. Network failures, software bugs, or other issues may prevent katago-gaas from stopping the GPU or destroying the instance.
 
-**課金の状況は、katago-gaas の表示に加えて、[vast.ai の管理画面](https://console.vast.ai/instances/)や [RunPod の管理画面](https://console.runpod.io/pods)でも確かめてください。**
+**Check your billing status in the [vast.ai console](https://console.vast.ai/instances/) or [RunPod console](https://console.runpod.io/pods) as well as in katago-gaas.**
 
-## ライセンス
+## License
 
-MIT ライセンスです。[LICENSE](LICENSE) をご覧ください。
+katago-gaas is available under the MIT License. See [LICENSE](LICENSE).
 
-LizzieYzy と KataGo は同梱していません。それぞれのライセンスに従ってご利用ください。
+LizzieYzy and KataGo are not bundled with katago-gaas. Follow their respective licenses when using them.

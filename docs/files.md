@@ -1,133 +1,133 @@
-# ファイルの場所とアンインストール
+# File locations and uninstallation
 
-## 設定と記録
+## Settings and logs
 
-既定では、次のフォルダに保存します。
+By default, katago-gaas saves these files in the following folder.
 
 ```text
 %LOCALAPPDATA%\katago-gaas
 ```
 
-両方のサービスで共通のファイルです。
+Both providers share the following files.
 
-| ファイル名 | 内容 |
+| File name | Contents |
 |---|---|
-| `katago-gaas.ini` | サービスや GPU の選択などの設定 |
-| `katago-gaas.log` | 処理の記録 |
-| `katago-gaas.log.old` | 1 世代前の記録 |
-| `last_create_error.log` | GPU を借りる要求が失敗したときなどの応答の記録 |
-| `.start.lock` | GPU の起動処理の二重実行を防ぐファイル |
-| `.session.lock` | 解析の二重実行を防ぐファイル |
-| `.cancel` | 起動処理に中止を知らせるファイル |
+| `katago-gaas.ini` | Settings such as the selected provider and GPU |
+| `katago-gaas.log` | Activity log |
+| `katago-gaas.log.old` | Previous activity log |
+| `last_create_error.log` | Record of responses to failed GPU rental requests and similar errors |
+| `.start.lock` | Prevents multiple GPU startup processes from running at the same time |
+| `.session.lock` | Prevents multiple analysis sessions from running at the same time |
+| `.cancel` | Signals the startup process to cancel |
 
-サービスごとに分けているファイルです。
+katago-gaas keeps the following files separate for each provider.
 
-| 内容 | vast.ai | RunPod |
+| Contents | vast.ai | RunPod |
 |---|---|---|
-| Windows の機能で暗号化した API キー | `api_key.dat` | `api_key_runpod.dat` |
-| 結果を確認できていない、GPU を借りる要求の記録 | `pending_create.txt` | `pending_create_runpod.txt` |
-| 準備に失敗し、しばらく候補から外すマシンの記録 | `bad_machines.txt` | 作りません。 |
-| SSH の公開鍵をアカウントに登録したことを示す記録 | `ssh_key_registered.txt` | 作りません。 |
+| API key encrypted using a Windows feature | `api_key.dat` | `api_key_runpod.dat` |
+| Record of a GPU rental request whose outcome has not been confirmed | `pending_create.txt` | `pending_create_runpod.txt` |
+| Record of machines temporarily excluded from consideration after setup failed | `bad_machines.txt` | No file created. |
+| Record that the SSH public key was registered with the account | `ssh_key_registered.txt` | No file created. |
 
-RunPod では貸し出し元のマシンを選べないため、準備に失敗したマシンの記録を残しません。
+RunPod does not let you choose the host machine, so katago-gaas keeps no record of machines where setup failed.
 
-ログは、開くときに 1 MiB を超えていれば、1 世代分を残して新しいファイルに切り替えます。
+If the log file is larger than 1 MiB when katago-gaas opens it, katago-gaas starts a new file and keeps 1 previous log file.
 
-初期設定で保存した API キーがない場合は、次のファイルも探します。
+If no API key was saved during initial setup, katago-gaas also looks for the following files.
 
 | vast.ai | RunPod |
 |---|---|
 | `%USERPROFILE%\.config\vastai\vast_api_key` | `%USERPROFILE%\.config\runpod\api_key` |
 
-API キーを探す順序は[環境変数による設定](cli.md#環境変数による設定)をご覧ください。
+For the order in which katago-gaas looks for API keys, see [Configure settings with environment variables](cli.md#configure-settings-with-environment-variables).
 
-## SSH のファイル
+## SSH files
 
-既定では、次のフォルダに保存します。
+By default, katago-gaas saves these files in the following folder.
 
 ```text
 %USERPROFILE%\.ssh
 ```
 
-両方のサービスで共通のファイルです。
+Both providers share the following files.
 
-| ファイル名 | 内容 |
+| File name | Contents |
 |---|---|
-| `vast_ed25519` | SSH の秘密鍵 |
-| `vast_ed25519.pub` | SSH の公開鍵 |
-| `katago_gaas.conf` | 借りたマシンへの接続設定。起動のたびに書き換えます。 |
+| `vast_ed25519` | SSH private key |
+| `vast_ed25519.pub` | SSH public key |
+| `katago_gaas.conf` | Connection settings for the rented machine. katago-gaas rewrites this file at each startup. |
 
-SSH の接続先を確認するためのホスト鍵の記録は、サービスごとに分けます。
+katago-gaas keeps separate host key records for each provider to verify SSH endpoints.
 
 | vast.ai | RunPod |
 |---|---|
 | `known_hosts_katago_gaas` | `known_hosts_katago_gaas_runpod` |
 
-| 設定 | vast.ai での記録 | RunPod での記録 | 新しく借りたとき |
+| Setting | Records on vast.ai | Records on RunPod | When renting a new instance |
 |---|---|---|---|
-| 予備を使わない | 接続先ごと | インスタンスの ID ごと | そのサービスの記録を作り直します。 |
-| 予備を使う | インスタンスの ID ごと | インスタンスの ID ごと | もうないインスタンスの記録だけを取り除きます。 |
+| Spare instances disabled | By endpoint | By instance ID | katago-gaas recreates the records for that provider. |
+| Spare instances enabled | By instance ID | By instance ID | katago-gaas removes only records for instances that no longer exist. |
 
-## LizzieYzy のフォルダ
+## LizzieYzy folder
 
-| ファイル名 | 内容 |
+| File name | Contents |
 |---|---|
-| `config.txt` | LizzieYzy の設定。エンジン「KataGo (katago-gaas)」を登録します。 |
-| `config.txt.katago-gaas.bak` | 登録前の設定の控え。元の設定ファイルがある場合に 1 度だけ作ります。 |
+| `config.txt` | LizzieYzy settings. katago-gaas adds the **KataGo (katago-gaas)** engine to this file. |
+| `config.txt.katago-gaas.bak` | Backup of the settings before katago-gaas adds the engine. katago-gaas creates this backup only once, if the original configuration file exists. |
 
-両方のサービスで同じエンジンを使います。
+Both providers use the same engine.
 
-以前の名前「KataGo (vast.ai)」で登録済みの場合は、次に「起動」を押したときに名前だけが変わります。
+If you already added the engine under its previous name, **KataGo (vast.ai)**, only the name changes the next time you click **Start** (起動).
 
-## 外部への通信
+## Outbound connections
 
-既定の設定で、手元の PC の katago-gaas は次の通信を行います。
+With the default settings, katago-gaas makes the following connections from your PC.
 
-| 通信先 | vast.ai | RunPod |
+| Destination | vast.ai | RunPod |
 |---|---|---|
-| サービスの API（HTTPS） | `https://console.vast.ai/api` | `https://api.runpod.io` |
-| 借りたインスタンス（SSH） | インスタンスに割り当てられた接続先 | インスタンスに割り当てられた接続先 |
+| Provider API (HTTPS) | `https://console.vast.ai/api` | `https://api.runpod.io` |
+| Rented instance (SSH) | Endpoint assigned to the instance | Endpoint assigned to the instance |
 
-API キーは、それぞれのサービスの API に送ります。利用状況の送信は行いません。
+katago-gaas sends each API key to the corresponding provider's API. It does not send usage data.
 
-もう一方のサービスの API キーが設定されている場合は、ウィンドウで状態を確認するときと、コマンドの終わりに、そちらのインスタンス一覧も取得します。
+If you have set an API key for the other provider, katago-gaas also retrieves that provider's instance list when you check the status in the window and at the end of each command.
 
-借りたインスタンスの中では、次の通信を行います。
+The rented instance makes the following connections.
 
-| 用途 | 通信先 |
+| Purpose | Destination |
 |---|---|
-| KataGo 本体の取得 | `github.com` |
-| モデルの選択 | `katagotraining.org` |
-| モデルの取得 | `media.katagotraining.org` |
+| Download KataGo | `github.com` |
+| Select a model | `katagotraining.org` |
+| Download the model | `media.katagotraining.org` |
 
-ウォッチドッグは、自動停止と破棄のために、借りたサービスの API を使います。
+The watchdog uses the API of the provider you rented the instance from to stop and destroy the instance automatically.
 
-| 項目 | vast.ai | RunPod |
+| Item | vast.ai | RunPod |
 |---|---|---|
-| ウォッチドッグの通信先 | `https://console.vast.ai/api/v0/instances/` 以下 | `https://api.runpod.io/v2/pods/` 以下 |
-| 使うキー | インスタンス側の `CONTAINER_API_KEY` | インスタンス側の `RUNPOD_API_KEY` |
+| Watchdog endpoints | Under `https://console.vast.ai/api/v0/instances/` | Under `https://api.runpod.io/v2/pods/` |
+| Key used | `CONTAINER_API_KEY` on the instance | `RUNPOD_API_KEY` on the instance |
 
-手元の PC に保存したアカウントの API キーを、ウォッチドッグに渡す必要はありません。
+You do not need to give the watchdog the account API key saved on your PC.
 
-## 使うのをやめるとき
+## Stop all charges and uninstall katago-gaas
 
-**exe や設定ファイルを削除するだけでは、課金は止まりません。先にインスタンスを破棄してください。**
+**Deleting the executable or configuration file alone does not stop charges. Destroy your instances first.**
 
-1. 解析を終えて、katago-gaas の「サービス:」で使ったサービスを選びます。
-2. 「破棄」を押し、破棄の確認が終わるまで待ちます。
-3. 「vast.ai の管理画面」または「RunPod の管理画面」を開き、KataGo 用のインスタンスが残っていないことを確認します。
-4. 両方のサービスを使った場合は、もう一方でも同じ操作をします。
-5. katago-gaas と LizzieYzy を閉じます。
-6. LizzieYzy のエンジンの一覧から「KataGo (katago-gaas)」を削除します。以前の名前のままの場合は「KataGo (vast.ai)」を削除します。
-7. `katago-gaas.exe` と `%LOCALAPPDATA%\katago-gaas` フォルダを削除します。
-8. `%USERPROFILE%\.ssh` にある上記のファイルのうち、ほかで使っていないものを削除します。
-9. サービスのアカウントに登録したキーのうち、ほかで使っていないものを削除します。
+1. Finish your analysis and select the provider you used from the **Provider** (サービス:) drop-down list in katago-gaas.
+2. Click **Destroy** (破棄) and wait for katago-gaas to confirm that the instances have been destroyed.
+3. Open the **vast.ai console** (vast.ai の管理画面) or **RunPod console** (RunPod の管理画面) and check that no KataGo instances remain.
+4. If you used both providers, repeat these steps for the other provider.
+5. Close katago-gaas and LizzieYzy.
+6. Remove **KataGo (katago-gaas)** from the engine list in LizzieYzy. If the engine still has its previous name, remove **KataGo (vast.ai)**.
+7. Delete `katago-gaas.exe` and the `%LOCALAPPDATA%\katago-gaas` folder.
+8. In `%USERPROFILE%\.ssh`, delete the files listed above that you do not use elsewhere.
+9. Delete any keys registered with your provider accounts that you do not use elsewhere.
 
-| 削除するキー | vast.ai | RunPod |
+| Key to delete | vast.ai | RunPod |
 |---|---|---|
-| API キー | [Keys ページ](https://cloud.vast.ai/manage-keys/)で削除します。 | [Settings](https://console.runpod.io/user/settings) の API Keys で削除します。 |
-| SSH の公開鍵 | アカウントに登録した公開鍵を削除します。 | katago-gaas はアカウントに登録しないため、削除する必要はありません。 |
+| API key | Delete it on the [Keys page](https://cloud.vast.ai/manage-keys/). | Delete it under API Keys in [Settings](https://console.runpod.io/user/settings). |
+| SSH public key | Delete the public key registered with your account. | No action is needed because katago-gaas does not register the key with your account. |
 
-環境変数や別のファイルで API キーを指定した場合は、ほかで使っていなければ、その指定やファイルも削除してください。
+If you specified an API key using an environment variable or a separate file, delete that setting or file as well unless you use it elsewhere.
 
-LizzieYzy の設定を登録前の状態に戻したい場合は、LizzieYzy を閉じてから `config.txt.katago-gaas.bak` を使って復元できます。ただし、控えを作った後に変更したほかの設定も元に戻ります。
+To restore your LizzieYzy settings to the state before you added the engine, close LizzieYzy and restore the settings from `config.txt.katago-gaas.bak`. This also undoes any other settings changes you made after the backup was created.

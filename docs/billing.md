@@ -1,286 +1,286 @@
-# 料金と課金の注意
+# Costs and billing risks
 
-## 料金と準備時間
+## Costs and startup times
 
-### 料金が掛かる場面
+### When charges apply
 
-GPU とディスクを備えた実行環境を「インスタンス」と呼びます。RunPod の管理画面では Pod と表示されます。
+An instance is a runtime environment with a GPU and a disk. The RunPod console calls it a Pod.
 
-| インスタンスの状態 | vast.ai | RunPod |
+| Instance status | vast.ai | RunPod |
 |---|---|---|
-| 動作中 | 1 時間あたりの GPU 料金とディスク料金 | 1 時間あたりの GPU 料金とストレージ料金 |
-| 停止中 | ディスク料金だけ | ボリューム料金だけ |
-| 破棄後 | 0 ドル | 0 ドル |
+| Running | Hourly GPU rate plus disk charges | Hourly GPU rate plus storage charges |
+| Stopped | Disk charges only | Volume charges only |
+| After destruction | $0 | $0 |
 
-vast.ai では、通信量に応じた料金も掛かります。単価はマシンによって異なります。
+vast.ai also applies data transfer charges. Rates vary by machine.
 
-GPU を停止しても、次回のために KataGo とモデルが残ります。
+When you stop the GPU, KataGo and the model remain available for your next session.
 
-| 項目 | vast.ai | RunPod |
+| Item | vast.ai | RunPod |
 |---|---|---|
-| 停止中に残るもの | 借りたマシンのディスク | `/workspace` のボリューム |
-| 既定の容量 | 8 GB | 10 GB |
-| 停止中の料金 | マシンによって異なります。 | 1 GB あたり月 0.20 ドル。10 GB で月 2.00 ドルです。 |
+| What remains while stopped | The disk on the rented machine | The `/workspace` volume |
+| Default size | 8 GB | 10 GB |
+| Cost while stopped | Varies by machine. | $0.20 per GB per month. A 10 GB volume costs $2.00 per month. |
 
-RunPod のコンテナのディスクは、停止するたびに消えます。
+RunPod deletes the container disk every time you stop the instance.
 
-予備を残すと、どちらのサービスでも停止中のインスタンス 1 台ごとに料金が掛かります。
+If you keep spare instances, both providers charge you for each stopped instance.
 
-| 停止中のディスク料金の例 | vast.ai（1 台 8 GB） | RunPod（1 台 10 GB） |
+| Example disk charges while stopped | vast.ai (8 GB per instance) | RunPod (10 GB per instance) |
 |---|---|---|
-| 1 台分 | 月 0.11 ドルのマシンと月 1.60 ドルのマシンがありました。 | 月 2.00 ドル |
-| 2 台分 | この 2 台で月 1.71 ドル | 月 4.00 ドル（3 台なら月 6.00 ドル） |
+| 1 instance | One machine cost $0.11 per month and another cost $1.60 per month. | $2.00 per month |
+| 2 instances | $1.71 per month for these 2 machines | $4.00 per month ($6.00 per month for 3 instances) |
 
-**停止中もディスク料金が掛かります。課金を完全に止めるには「破棄」を押してください。** 複数ある場合は、すべて選んだまま破棄します。
+**Disk charges continue while the instance is stopped. To stop all charges, click Destroy (破棄).** If you have multiple instances, leave them all selected when you destroy them.
 
-### 料金の上限
+### Maximum rates for new rentals
 
-上限は、新しく借りるマシンを探すときの条件です。利用料金の総額に上限を設ける機能ではありません。
+The maximum rate is a search criterion for new rentals. It does not limit your total spending.
 
-GPU の 1 時間あたりの料金の上限の既定値は、次のとおりです。
+The default maximum hourly GPU rates are as follows.
 
 | GPU | vast.ai | RunPod |
 |---|---:|---:|
-| RTX 3090 | 0.30 ドル | 0.60 ドル |
-| RTX 4090 | 0.60 ドル | 1.00 ドル |
-| RTX 5090 | 0.90 ドル | 1.60 ドル |
+| RTX 3090 | $0.30 | $0.60 |
+| RTX 4090 | $0.60 | $1.00 |
+| RTX 5090 | $0.90 | $1.60 |
 
-[設定ファイル](settings.md#料金とマシンの条件)に `MAX_PRICE` を書くと、両方のサービスでその値を優先します。停止中のインスタンスを再開するときには適用されません。
+If you set `MAX_PRICE` in the [configuration file](settings.md#pricing-and-machine-requirements), that value takes precedence for both providers. It does not apply when you resume a stopped instance.
 
-| 項目 | vast.ai | RunPod |
+| Item | vast.ai | RunPod |
 |---|---|---|
-| ディスク料金の上限 | 既定で 1 GB あたり月 0.25 ドル | 上限の設定はありません。 |
-| 既定の容量での停止中の料金 | 最大月 2.00 ドル | 月 2.00 ドル |
+| Maximum disk rate | $0.25 per GB per month by default | No maximum rate setting. |
+| Cost while stopped at the default disk size | Up to $2.00 per month | $2.00 per month |
 
-`MAX_STORAGE_PRICE` でディスク料金の上限を変更できるのは vast.ai だけです。
+Only vast.ai lets you change the maximum disk rate with `MAX_STORAGE_PRICE`.
 
-### 実際の料金を確かめる
+### Check actual rates
 
-料金はマシンや時期によって変わります。いまの料金は、次の場所で確かめられます（例は RunPod の RTX 4090 の場合）。
+Rates vary by machine and over time. Check the following places for current rates. The examples show an RTX 4090 on RunPod.
 
-| いつ | 見る場所 | 表示内容と例 |
+| When | Where to look | What you see and an example |
 |---|---|---|
-| 借りるとき | 記録欄 | GPU 料金と停止中のディスク料金<br>`借ります: RTX 4090  $0.890/時  Secure Cloud  (停止中のディスク料金: 月 $2.00)` |
-| 解析中 | ウィンドウ上部の状態表示の下 | 実際に使っている GPU の種類と 1 時間あたりの料金（取得できた場合）<br>`経過 0:08 ・ RTX 4090 $0.890/時` |
-| 停止中 | ウィンドウ上部の状態表示の下 | 月あたりのディスク料金と残高<br>`RTX 4090 ・ ディスク料金 月 $2.00 ・ 残高 $9.72` |
+| When renting an instance | Log pane | GPU charges and disk charges while stopped<br>`借ります: RTX 4090  $0.890/時  Secure Cloud  (停止中のディスク料金: 月 $2.00)`<br>(*Renting RTX 4090 at $0.890/hour on Secure Cloud (disk charges while stopped: $2.00/month)*) |
+| While analyzing | Below the status at the top of the window | The GPU model in use and its hourly rate (if available)<br>`経過 0:08 ・ RTX 4090 $0.890/時`<br>(*Elapsed time 0:08 · RTX 4090 $0.890/hour*) |
+| While stopped | Below the status at the top of the window | Monthly disk charges and balance<br>`RTX 4090 ・ ディスク料金 月 $2.00 ・ 残高 $9.72`<br>(*RTX 4090 · Disk charges $2.00/month · Balance $9.72*) |
 
-RunPod の停止中のディスク料金は、ボリュームの容量に 1 GB あたり月 0.20 ドルを掛けた金額です。
+To calculate disk charges for a stopped RunPod instance, multiply the volume size in GB by $0.20 per GB per month.
 
-### 準備に掛かる時間
+### How long startup takes
 
-「起動」を押してから LizzieYzy が開くまでの時間の目安です。
+These estimates cover the time from when you click **Start** (起動) until LizzieYzy opens.
 
-| 起動時の操作 | vast.ai | RunPod |
+| Startup operation | vast.ai | RunPod |
 |---|---:|---:|
-| 新しく借りる場合 | 1〜5 分程度 | 20 秒〜1 分程度 |
-| 停止中のインスタンスを再開できた場合 | 1 分以内 | 10〜20 秒程度 |
-| GPU に空きがなく再開を断られ、すぐに破棄して借り直す場合 | 実機では未計測 | 破棄と借り直しを含めて 20〜30 秒程度 |
+| Rent a new instance | About 1–5 minutes | About 20 seconds to 1 minute |
+| Successfully resume a stopped instance | Within 1 minute | About 10–20 seconds |
+| The provider rejects the resume request because no GPUs are available, and katago-gaas immediately destroys the instance and rents a replacement | Not measured on actual hardware | About 20–30 seconds, including destruction and rental of the replacement |
 
-RunPod で新しく借りると、記録欄に「インスタンス … の起動を待っています(20 秒〜1分ほどかかります)」と表示されます。
+When you rent a new instance on RunPod, the log pane displays `インスタンス … の起動を待っています(20 秒〜1分ほどかかります)` (*Waiting for instance … to start (about 20 seconds to 1 minute)*).
 
-RunPod で再開時に KataGo の準備をやり直したときは、起動の確認までに 30 秒ほど掛かりました。
+When katago-gaas had to set up KataGo again on resume on RunPod, it took about 30 seconds to confirm startup.
 
-LizzieYzy が開いてから、KataGo がモデルを読み込むのにさらに約 10 秒掛かります。
+After LizzieYzy opens, KataGo takes about another 10 seconds to load the model.
 
-新しく借りるときの準備時間は、マシンに実行環境のひな型（コンテナイメージ）がすでにあるかどうかで変わります。
+Startup time for a new rental depends on whether the machine already has the template for the runtime environment (the container image).
 
-候補のマシンで準備に失敗し、次の候補を試す場合は、さらに時間が掛かります。
+Startup takes longer if setup fails on one candidate machine and katago-gaas tries the next candidate.
 
-実際に掛かった時間は[実測の記録](#準備に掛かった時間)をご覧ください。
+See [Measured startup times](#measured-startup-times) for actual measurements.
 
-### 毎回同じ GPU を使えるとは限りません
+### Why the same GPU may be unavailable next time
 
-停止中の GPU は予約されません。どちらのサービスでも、ほかの利用者がその GPU を使っていると、再開をその場で断られます。
+Stopping an instance does not reserve its GPU. Both providers immediately reject the resume request if another user is using that GPU.
 
-| GPU に空きがなく再開を断られたとき | vast.ai | RunPod |
+| When the provider rejects a resume request because no GPUs are available | vast.ai | RunPod |
 |---|---|---|
-| 予備を使わない場合（既定） | 起動を待たずに破棄し、破棄を確認して新しく借ります。 | 起動を待たずに破棄し、破棄を確認して新しく借ります。 |
-| 予備を使う場合 | その場で破棄します。破棄を確認してから次の候補を試します。 | 停止中のまま残して次の候補を試します。同じ種類の GPU を借り直して準備が終わったときだけ、古いものを破棄します。 |
+| Without spare instances (default) | katago-gaas destroys the instance without waiting for startup, confirms that it has been destroyed, and rents a new instance. | katago-gaas destroys the instance without waiting for startup, confirms that it has been destroyed, and rents a new instance. |
+| With spare instances | katago-gaas destroys the instance immediately. It confirms that the instance has been destroyed before trying the next candidate. | katago-gaas leaves the instance stopped and tries the next candidate. It destroys the old instance only after it rents a replacement with the same GPU model and completes setup. |
 
-vast.ai では、再開を断られても、インスタンスは停止中のままで、再開の要求は順番待ちに残ります。
-**そのまま残すと、GPU が空いたときにひとりでに起動して GPU の課金が始まります。** 実機では、断られてから約 6 分半後に起動しました。
+On vast.ai, even when the provider rejects a resume request, the instance stays stopped and the resume request remains queued.
+**If you leave the instance in place, it starts automatically when the GPU becomes available, and GPU charges begin.** In a test on actual hardware, the instance started about 6 and a half minutes after the rejection.
 
-順番待ちを取り消す方法は確認できていません。このため、katago-gaas は予備の設定にかかわらず、再開を断られたインスタンスを破棄します。
+No method for canceling a queued request has been confirmed. For this reason, katago-gaas destroys any instance whose resume request vast.ai rejects, regardless of the spare instance setting.
 
-- 破棄を確認できなければ、ほかの予備の再開も借り直しもせず、後始末でもう一度破棄を試みます。
-- 再開の要求が通っても動作中にならない場合は、既定で最大 120 秒待ちます（`RESUME_TIMEOUT_SEC`）。起動を確認できなければ破棄し、予備の再開や借り直しに進みます。
+- If katago-gaas cannot confirm that the instance has been destroyed, it does not resume another spare instance or rent a replacement. It tries to destroy the instance again during cleanup.
+- If the provider accepts the resume request but the instance does not enter the running state, katago-gaas waits up to 120 seconds by default (`RESUME_TIMEOUT_SEC`). If it cannot confirm startup, it destroys the instance and proceeds to resume a spare instance or rent a replacement.
 
-どちらのサービスでも、借り直す前に[別の GPU の予備を再開する](usage.md#予備のインスタンスを使う)ことができます。選んだ GPU と料金や速さが違うことがあります。
+With either provider, you can [resume a spare instance with a different GPU](usage.md#use-spare-instances) before renting a replacement. Its cost and analysis speed may differ from those of the GPU you selected.
 
-新しく借り直すと、KataGo とモデルの準備からやり直します。
+When you rent a replacement instance, katago-gaas sets up KataGo and the model from scratch.
 
-RunPod で残高不足のため再開を断られた場合は、借り直さず、停止中のインスタンスを残します。[Billing ページ](https://console.runpod.io/user/billing)でチャージしてから、もう一度「起動」を押してください。
+If RunPod rejects a resume request because of insufficient funds, katago-gaas keeps the stopped instance and does not rent a replacement. Add funds on the [Billing page](https://console.runpod.io/user/billing), then click **Start** again.
 
-## 課金を残さないための仕組みと注意点
+## How to avoid ongoing charges
 
-### PC 側で停止を確認します
+### How your PC confirms that the GPU has stopped
 
-LizzieYzy が終了すると、katago-gaas は次の順に処理します。
+When LizzieYzy exits, katago-gaas takes the following steps in order.
 
-1. 選んだサービスに GPU の停止を要求します。
-2. インスタンスの一覧を取得して、本当に停止したかを確かめます。
-3. 停止を確認できなかった場合は、一覧を取り直し、停止していないインスタンスだけをディスクごと破棄しようとします。停止を確認できたものは残します。
+1. It asks the selected provider to stop the GPU.
+2. It retrieves the instance list to confirm that the instance has stopped.
+3. If it cannot confirm that all instances have stopped, it retrieves the list again and tries to destroy only the instances that have not stopped, including their disks. It keeps the instances it has confirmed are stopped.
 
-準備に失敗した場合や、途中で中断した場合も後始末をします。
+katago-gaas also performs cleanup if setup fails or you interrupt the process.
 
-### 借りたマシンにもウォッチドッグを置きます
+### How the watchdog helps if your PC fails
 
-手元の PC が突然動かなくなった場合に備えて、借りたマシンでも自動停止用のプログラムを動かします。このプログラムを「ウォッチドッグ」と呼びます。
+In case your PC suddenly stops working, katago-gaas also runs a program on the rented machine to stop the instance automatically. This program is called the watchdog.
 
-既定では、次のどちらかに当てはまると、借りたマシンからサービスに自分自身の停止を要求します。
+By default, the watchdog on the rented machine asks the provider to stop its own instance when either of the following conditions is met.
 
-- GPU をほとんど使わない状態が 30 分続いた。
-- インスタンスの起動から 6 時間が経った。
+- GPU utilization has been very low for 30 minutes.
+- 6 hours have passed since the instance started.
 
-LizzieYzy を開いたままでも、GPU を使っていないと自動停止の対象になります。また、解析中でも起動から 6 時間が経つと停止の対象になります。
+The instance is subject to an automatic stop if you leave LizzieYzy open without using the GPU. It is also subject to an automatic stop 6 hours after startup, even during analysis.
 
-停止を繰り返し要求しても動き続けている場合は、破棄も試みます。
+If the instance keeps running despite repeated stop requests, the watchdog also tries to destroy it.
 
-### 自動で停止できない場合があります
+### When the GPU may keep running
 
-次のような場合には、停止や破棄を確認できないことがあります。
+katago-gaas may be unable to confirm that an instance has stopped or been destroyed in the following situations.
 
-- インターネット接続が切れた。
-- 使っているサービスに接続できない。
-- PC の電源が切れた。
-- タスクマネージャーで katago-gaas を強制終了した。
-- ウォッチドッグが動かなくなった。
+- You lose your internet connection.
+- katago-gaas cannot connect to your provider.
+- Your PC loses power.
+- You force katago-gaas to exit in Task Manager.
+- The watchdog stops working.
 
-| 項目 | vast.ai | RunPod |
+| Item | vast.ai | RunPod |
 |---|---|---|
-| ウォッチドッグの確認状況 | 起動と設定値、自動停止を確認しました。 | 自動停止を確認しました。 |
-| 状態を確かめるボタン | vast.ai の管理画面 | RunPod の管理画面 |
-| インスタンスの一覧 | [vast.ai の管理画面](https://console.vast.ai/instances/) | [RunPod の管理画面](https://console.runpod.io/pods) |
+| Watchdog testing | Startup, configured values, and automatic stops were verified. | Automatic stops were verified. |
+| Button for checking status | **vast.ai console** (vast.ai の管理画面) | **RunPod console** (RunPod の管理画面) |
+| Instance list | [vast.ai console](https://console.vast.ai/instances/) | [RunPod console](https://console.runpod.io/pods) |
 
-**停止や破棄を確認できなかった場合は、課金が続いている可能性があります。使ったサービスの管理画面を開いて、インスタンスの状態を確かめてください。**
+**If katago-gaas cannot confirm that an instance has stopped or been destroyed, charges may continue. Open the console for the provider you used and check the instance status.**
 
-### GPU を借りられたか分からない場合があります
+### What to do if the rental outcome is unknown
 
-GPU を借りる要求を送った直後に通信が切れると、サービス側では借りられていても、手元の PC では結果が分からないことがあります。
+If you lose your connection immediately after sending a GPU rental request, your PC may be unable to determine the outcome even if the provider has rented you an instance.
 
-この場合は、2 台が同時に動くのを防ぐため、確認を待つ間、同じサービスで新しく借りることも、停止中のインスタンスを再開することもしません。
+To prevent 2 instances from running at the same time, katago-gaas does not rent a new instance or resume a stopped instance on the same provider while it waits for confirmation.
 
-「借りる要求の結果を確認できていません」と表示されたら、次の手順で確認してください。
+If you see `借りる要求の結果を確認できていません` (*Rental outcome not yet confirmed*), follow these steps to check the outcome.
 
-1. 「サービス:」で、借りる操作をしたサービスを選びます。
-2. 数分待ってから「状態を更新」を押します。
-3. 記録欄に表示された待ち時間を目安に、もう一度「停止」を押します。
-4. そのサービスの管理画面でもインスタンスの一覧を確認します。
+1. Under **Provider** (サービス:), select the provider you used for the rental request.
+2. Wait a few minutes, then click **Refresh status** (状態を更新).
+3. Use the wait time shown in the log pane as a guide, then click **Stop** (停止) again.
+4. Also check the instance list in that provider's console.
 
-**最初の確認で一覧が空でも、後からインスタンスが現れることがあります。**
+**An instance may appear later even if the list is empty when you first check it.**
 
-### 操作の対象になるインスタンス
+### Which instances katago-gaas manages
 
-katago-gaas は、インスタンスに付けた名前（ラベル）で KataGo 用のものを見分けます。既定のラベルは `katago` です。
+katago-gaas identifies KataGo instances by the name (label) assigned to each instance. The default label is `katago`.
 
-「停止」は、選んだサービスにある同じラベルのインスタンスすべてを対象にします。[「破棄」](usage.md#破棄)では、複数ある場合に破棄するものを選べます。残したものには引き続き料金が掛かります。
+**Stop** applies to all instances with the same label on the selected provider. If you have multiple instances, [**Destroy**](usage.md#destroy-instances) lets you choose which ones to destroy. Charges continue for any instances you keep.
 
-- **サービスを切り替えた場合**は、切り替える前のサービスのインスタンスを停止も破棄もしません。残っている場合は、[記録欄に注意を表示します](usage.md#サービスを選ぶ)。
-- **別の用途で借りる場合**は、インスタンスに同じラベルを付けないでください。
-- **複数の PC を使う場合**は、同じサービスの同じアカウントと同じラベルを、複数の PC の katago-gaas から同時に操作しないでください。二重起動を防ぐ仕組みは 1 台の PC の中でだけ働きます。ほかの PC が使っているインスタンスを停止または破棄することがあります。
+- **If you switch providers**, katago-gaas does not stop or destroy instances on the previous provider. If any remain, it [displays a caution in the log pane](usage.md#choose-a-provider).
+- **If you rent an instance for another purpose**, do not give it the same label.
+- **If you use multiple PCs**, do not use katago-gaas on multiple PCs at the same time to manage instances with the same provider, account, and label. The mechanism that prevents you from starting a second copy works only within a single PC. You could stop or destroy an instance that another PC is using.
 
-**KataGo 用以外のインスタンスの課金は、katago-gaas では止まりません。**
+**katago-gaas cannot stop charges for instances used for purposes other than KataGo.**
 
-## 参考: 実測の記録
+## Rates and performance measurements
 
-次の記録は、確認した日の料金と速さです。いまの料金や速さを示すものではありません。
+The following measurements show costs and analysis speeds on the dates indicated. They do not reflect current costs or analysis speeds.
 
-### 料金と速さ
+### GPU rates and analysis speed
 
-#### vast.ai（2026 年 12 月 26 日）
+#### vast.ai on December 26, 2026
 
-- GPU の料金は、いずれも 1 時間あたりの金額（ドル）です。
-- 速さは、モデル `kata1-tf3-b11c768` を使い、`katago benchmark` で測りました。
-- 探索はどの GPU でも 16 スレッドです。
+- All GPU rates are in dollars per hour.
+- Analysis speed was measured with `katago benchmark` using the `kata1-tf3-b11c768` model.
+- All GPUs used 16 search threads.
 
-| GPU | 借りたときの料金 | 探した時点の最安 / 中央値 | 速さ |
+| GPU | Rate at rental | Lowest / median rate at search time | Analysis speed |
 |---|---:|---:|---:|
-| RTX 3090 | 0.179 | 0.16 / 0.27 | 毎秒 約 1,080〜1,110 探索 |
-| RTX 4090 | 0.401 | 0.41 / 0.50 | 毎秒 約 2,460〜2,820 探索 |
-| RTX 5090 | 0.562 | 0.49 / 0.74 | 毎秒 約 3,050〜3,230 探索 |
+| RTX 3090 | 0.179 | 0.16 / 0.27 | About 1,080–1,110 visits per second |
+| RTX 4090 | 0.401 | 0.41 / 0.50 | About 2,460–2,820 visits per second |
+| RTX 5090 | 0.562 | 0.49 / 0.74 | About 3,050–3,230 visits per second |
 
-8 GB のディスク料金は、借りたマシンによって月 0.50〜1.60 ドルでした。
+Disk charges for 8 GB ranged from $0.50 to $1.60 per month, depending on the rented machine.
 
-#### RunPod（2026 年 12 月 27 日）
+#### RunPod on December 27, 2026
 
-Secure Cloud で確認した料金です。
+These rates were checked on Secure Cloud.
 
-| GPU | 1 時間あたりの料金 | 確認した内容 |
+| GPU | Hourly rate | What was checked |
 |---|---:|---|
-| RTX 3090 | 0.50 ドル | 確認時には空きがありませんでした。 |
-| RTX 4090 | 0.89 ドル | 実際に借りて動作を確認しました。 |
-| RTX 5090 | 1.39 ドル | 料金を確認しました。 |
+| RTX 3090 | $0.50 | No GPUs were available at the time of the check. |
+| RTX 4090 | $0.89 | An instance was rented and tested. |
+| RTX 5090 | $1.39 | The rate was checked. |
 
-停止中のボリューム料金は 1 GB あたり月 0.20 ドルでした。10 GB で月 2.00 ドルです。
+Volume charges while stopped were $0.20 per GB per month. A 10 GB volume cost $2.00 per month.
 
-### 準備に掛かった時間
+### Measured startup times
 
-**vast.ai（2026 年 12 月 27 日）**
+**vast.ai (December 27, 2026)**
 
-RTX 3090 を新しく借りたときの記録です。
+These measurements are for new RTX 3090 rentals.
 
-| 版 | 回 | 起動待ち | 起動から準備完了まで | 合計 |
+| Version | Run | Startup wait time | Time from startup to ready | Total |
 |---|---:|---:|---:|---:|
-| 3.1.2 | 1 | 30 秒 | 11 秒 | 42 秒 |
-| 3.1.2 | 2 | 42 秒 | 12 秒 | 55 秒 |
-| 3.1.2 | 3 | 59 秒 | 6 秒 | 67 秒 |
-| 3.1.1 | 1 | 73 秒 | 26 秒 | 100 秒 |
-| 3.1.1 | 2 | 162 秒 | 28 秒 | 191 秒 |
+| 3.1.2 | 1 | 30 seconds | 11 seconds | 42 seconds |
+| 3.1.2 | 2 | 42 seconds | 12 seconds | 55 seconds |
+| 3.1.2 | 3 | 59 seconds | 6 seconds | 67 seconds |
+| 3.1.1 | 1 | 73 seconds | 26 seconds | 100 seconds |
+| 3.1.1 | 2 | 162 seconds | 28 seconds | 191 seconds |
 
-3.1.2 では、停止中のインスタンスを 20 秒と 46 秒で再開できました（2 回）。停止と破棄も確認しました。
+In 3.1.2, resuming a stopped instance took 20 seconds and 46 seconds (2 runs). Stop and destroy operations were also verified.
 
-**vast.ai（2026 年 12 月 26 日）**
+**vast.ai (December 26, 2026)**
 
-| 操作 | 掛かった時間 |
+| Operation | Time taken |
 |---|---:|
-| 新しく借りて準備ができるまで | 66 秒〜5 分程度 |
-| 停止中のインスタンスを再開できた場合 | 16〜46 秒 |
-| 再開できず、新しく借り直した場合 | 3〜5 分 |
+| Rent a new instance and complete setup | About 66 seconds to 5 minutes |
+| Successfully resume a stopped instance | 16–46 seconds |
+| Rent a replacement after a failed resume | 3–5 minutes |
 
-vast.ai で再開できた場合の時間は、ほとんどが vast.ai 側の起動待ちでした。
+When a resume succeeded on vast.ai, most of the time was spent waiting for vast.ai to start the instance.
 
-**RunPod（2026 年 12 月 27 日）**
+**RunPod (December 27, 2026)**
 
-3.2.0 で予備を使う設定にして、Secure Cloud で測りました。コマンドの `start` を実行してから「準備完了」と表示されるまでの時間です。
+These measurements were taken on Secure Cloud with spare instances enabled in 3.2.0. They cover the time from running the `start` command until `準備完了` (*Ready*) appeared.
 
-| 3.2.0 での操作 | 掛かった時間 |
+| Operation in 3.2.0 | Time taken |
 |---|---:|
-| RTX 4090 を新しく借りる | 23.6 秒 |
-| RTX 4090 を停止中のまま残し、RTX 5090 を新しく借りる | 31.4 秒 |
-| RTX 4090 の再開を断られ、停止中の RTX 5090 を再開 | 9.5 秒 |
-| RTX 5090 の再開を断られ、停止中の RTX 4090 を再開 | 7.9 秒 |
-| 選んでいる RTX 4090 を再開(RTX 5090 は停止中のまま) | 9.0 秒 |
-| どちらも再開を断られ、RTX 4090 を新しく借りる | 30.4 秒、22.5 秒 |
+| Rent a new RTX 4090 instance | 23.6 seconds |
+| Leave the RTX 4090 stopped and rent a new RTX 5090 instance | 31.4 seconds |
+| Resume the stopped RTX 5090 after RunPod rejects the RTX 4090 resume request | 9.5 seconds |
+| Resume the stopped RTX 4090 after RunPod rejects the RTX 5090 resume request | 7.9 seconds |
+| Resume the selected RTX 4090 (leave the RTX 5090 stopped) | 9.0 seconds |
+| Rent a new RTX 4090 instance after RunPod rejects both resume requests | 30.4 seconds, 22.5 seconds |
 
-最後の 2 回は、準備完了の後で、再開を断られた RTX 4090 を破棄しました。RTX 5090 は停止中のまま残りました。
+In the last 2 runs, katago-gaas destroyed the RTX 4090 instance whose resume request was rejected after the new instance was ready. It left the RTX 5090 stopped.
 
-以下は、3.1.2 以前に Secure Cloud の RTX 4090 で測った記録です。
+The following measurements were taken on a Secure Cloud RTX 4090 in 3.1.2 and earlier versions.
 
-3.1.2 では、新しく借りて 34 秒で準備が完了しました。再開できずに借り直した場合は、合計 21 秒と 28 秒でした（2 回）。再開は、確認時に GPU の空きがなく確認できていません。
+In 3.1.2, a new instance was ready in 34 seconds. Renting a replacement after a failed resume took a total of 21 seconds and 28 seconds (2 runs). A successful resume could not be tested because no GPUs were available at the time.
 
-| 操作 | 3.1.1 | 3.1.0 |
+| Operation | 3.1.1 | 3.1.0 |
 |---|---:|---:|
-| 新しく借りて準備ができるまで | 15〜70 秒（10 回） | 28〜98 秒（6 回。うち 5 回は 40 秒以内） |
-| 停止中のインスタンスを再開できた場合 | 7〜9 秒（3 回） | 約 7 秒（2 回） |
-| 再開できず、新しく借り直した場合 | 合計 20 秒と 26 秒（2 回） | 合計 34〜45 秒（4 回） |
-| 停止 | 約 6 秒 | 約 6 秒 |
-| 破棄 | 約 5 秒 | 約 5 秒 |
+| Rent a new instance and complete setup | 15–70 seconds (10 runs) | 28–98 seconds (6 runs, 5 of them within 40 seconds) |
+| Successfully resume a stopped instance | 7–9 seconds (3 runs) | About 7 seconds (2 runs) |
+| Rent a replacement after a failed resume | 20 seconds and 26 seconds total (2 runs) | 34–45 seconds total (4 runs) |
+| Stop | About 6 seconds | About 6 seconds |
+| Destroy | About 5 seconds | About 5 seconds |
 
-- 3.1.1 で新しく借りたときは、多くは 15〜20 秒で準備できました。ほかに 25 秒、42 秒、70 秒の記録があります。70 秒掛かった原因は分かっていません。
-- 3.1.0 で同じ日に新しく借りたときは、30 秒と 45 秒でした。以前に記録した借り直し 3 回の所要時間は、いずれも破棄を含めて 34〜35 秒でした。
-- 3.1.0 と 3.1.1 を合わせて再開を 11 回試し、6 回は再開できました。残りの 5 回は再開を断られ、自動で破棄して借り直しました。
-- 3.1.0 で LizzieYzy に登録するエンジンコマンドを実行し、9 秒で KataGo の応答を確認しました。
-- 3.1.0 でウォッチドッグの待ち時間を 1 分に設定したところ、起動から約 80 秒後にインスタンスが自動で停止しました。
+- In 3.1.1, most new instances were ready in 15–20 seconds. Other recorded times were 25 seconds, 42 seconds, and 70 seconds. The reason for the 70-second startup is unknown.
+- In 3.1.0, new rentals on the same day took 30 seconds and 45 seconds. All 3 previously recorded replacement rentals took 34–35 seconds, including destruction.
+- Of 11 resume attempts across 3.1.0 and 3.1.1, 6 succeeded. RunPod rejected the remaining 5 resume requests, and katago-gaas automatically destroyed the instances and rented replacements.
+- In 3.1.0, KataGo responded in 9 seconds after the engine command configured in LizzieYzy was run.
+- In 3.1.0, with the watchdog wait time set to 1 minute, the instance stopped automatically about 80 seconds after startup.
 
-**vast.ai（2026 年 12 月 28 日）**
+**vast.ai (December 28, 2026)**
 
-コマンドの `start` を実行してから「準備完了」と表示されるまでの時間です。
+These measurements cover the time from running the `start` command until `準備完了` (*Ready*) appeared.
 
-| 予備の設定 | 操作 | 掛かった時間 |
+| Spare instance setting | Operation | Time taken |
 |---|---|---:|
-| オン | RTX 3090 を新しく借りる | 83.5 秒 |
-| オン | RTX 3090 を停止中のまま残し、RTX 4090 を新しく借りる | 121.5 秒 |
-| オン | 予備の RTX 4090 を停止中のまま残し、選んでいる RTX 3090 を再開する | 13.0 秒 |
-| オフ | RTX 3090 を再開する | 33.2 秒 |
+| On | Rent a new RTX 3090 instance | 83.5 seconds |
+| On | Leave the RTX 3090 stopped and rent a new RTX 4090 instance | 121.5 seconds |
+| On | Leave the spare RTX 4090 instance stopped and resume the selected RTX 3090 | 13.0 seconds |
+| Off | Resume the RTX 3090 | 33.2 seconds |
 
-RTX 4090 は 1 件目の候補を借りられず、2 件目で借りました。
+For the RTX 4090, katago-gaas could not rent the first candidate but successfully rented the second.

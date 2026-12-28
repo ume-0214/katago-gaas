@@ -1,21 +1,23 @@
 # katago-gaas
 
-katago-gaas は、Windows の PC から、GPU as a Service（時間貸しの GPU）の GPU で囲碁 AI の KataGo を動かし、LizzieYzy 経由で利用するためのツールです。
-対応しているサービスは vast.ai と RunPod で、使うサービスをウィンドウで選べます。
-LizzieYzy を閉じると、GPU を自動で停止します。
+katago-gaas lets you use the Go AI KataGo through LizzieYzy on your Windows PC. KataGo runs on a GPU rented by the hour (GPU as a Service).
+The supported providers are vast.ai and RunPod. You can choose a provider in the window.
+When you close LizzieYzy, katago-gaas automatically stops the GPU.
 
-![RunPod の RTX 4090 で解析中の katago-gaas のウィンドウ](images/screenshot-main.png)
+![The katago-gaas window during analysis on an RTX 4090 on RunPod](images/screenshot-main.png)
 
-## 課金についての注意
+The window and its messages are in Japanese. This documentation quotes them as displayed and adds English translations.
 
-GPU を停止しても、次回のために KataGo とモデルを保存したディスクが残ります。
+## How to stop all charges
 
-**停止中もディスク料金が掛かります。課金を完全に止めるには「破棄」を押してください。**
+When you stop the GPU, the disk containing KataGo and the model is kept for your next session.
 
-サービスを切り替えても、切り替える前のインスタンスは停止も破棄もされません。
+**Disk charges still apply while the instance is stopped. To stop all charges, click Destroy (破棄).**
 
-停止や破棄を確認できなかった場合は、使ったサービスの管理画面（[vast.ai](https://console.vast.ai/instances/) / [RunPod](https://console.runpod.io/pods)）で状態を確かめてください。
+Switching providers does not stop or destroy instances on the previous provider.
 
-## ダウンロード
+If katago-gaas cannot confirm that an instance has stopped or been destroyed, check its status in the console of the provider you used ([vast.ai](https://console.vast.ai/instances/) / [RunPod](https://console.runpod.io/pods)).
 
-[GitHub の Releases](https://github.com/ume-0214/katago-gaas/releases) から `katago-gaas.exe` をダウンロードしてください。
+## Download katago-gaas
+
+Download `katago-gaas.exe` from [GitHub Releases](https://github.com/ume-0214/katago-gaas/releases).
