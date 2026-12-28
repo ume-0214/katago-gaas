@@ -12,6 +12,10 @@ After completing initial setup, you can also use katago-gaas from Command Prompt
 | `katago-gaas.exe status` | Displays the instance ID, status, and account balance. If you have multiple KataGo instances, it also displays their GPU models. |
 | `katago-gaas.exe version` | Displays the version. |
 
+Command names are case-insensitive. `katago-gaas.exe Stop` works the same as `katago-gaas.exe stop`.
+
+Command-line messages use the same [display language](settings.md#display-language) setting as the window.
+
 To check the status, run the following command.
 
 ```bat
@@ -65,7 +69,7 @@ set SERVICE=
 
 ## Switch GPUs
 
-This section explains how to switch the GPU model you rent from the command line. The examples show how to switch from your current RTX 3090 to an RTX 4090. For instructions on using the window, see [Switch GPUs](usage.md#switch-gpus).
+These examples show how to switch from your current RTX 3090 to an RTX 4090 on the command line. For instructions on using the window, see [Switch GPUs](usage.md#switch-gpus).
 
 To specify the GPU model to rent, set `GPU` in the configuration file or as an environment variable to `RTX 3090`, `RTX 4090`, or `RTX 5090`.
 
@@ -83,15 +87,8 @@ If the existing instance has a different GPU model from the one you selected, th
 Here is an excerpt from the output.
 
 ```text
-[katago-gaas] いまあるインスタンス abcd1234efgh56 の GPU は RTX 3090 です(選んでいる GPU: RTX 4090)
-[katago-gaas] 何も変更していません。GPU を切り替えるには、「破棄」を実行してから、もう一度起動してください。いまの GPU を使うには、GPU の選択を RTX 3090 に戻してください
-```
-
-In English:
-
-```text
-[katago-gaas] The current instance abcd1234efgh56 uses an RTX 3090 (selected GPU: RTX 4090).
-[katago-gaas] No changes were made. To switch GPUs, run Destroy and start again. To use the current GPU, change your GPU selection back to RTX 3090.
+[katago-gaas] Instance abcd1234efgh56 uses RTX 3090 (selected GPU: RTX 4090).
+[katago-gaas] Nothing changed. To switch GPUs, run "Destroy" and start again. To use the current GPU, switch back to RTX 3090.
 ```
 
 | Instance status | Status after the command exits |
@@ -102,13 +99,7 @@ In English:
 If the instance is running, katago-gaas also displays the following warning.
 
 ```text
-[katago-gaas] 【注意】インスタンス abcd1234efgh56 は動いたままで、GPU の課金が続いています。使わないときは「停止」を実行してください
-```
-
-In English:
-
-```text
-[katago-gaas] Caution — Instance abcd1234efgh56 is still running, and GPU charges continue. Run Stop when you are not using it.
+[katago-gaas] [CAUTION] Instance abcd1234efgh56 is still running and GPU charges continue. Run "Stop" when you are done.
 ```
 
 To switch to an RTX 4090, destroy the current instance and run `start` or `session` again. After destruction, katago-gaas must set up KataGo and the model again.
@@ -152,13 +143,7 @@ If the provider rejects the resume request for the selected GPU, katago-gaas tri
 Here is an excerpt from the output when the instance is running.
 
 ```text
-[katago-gaas] 動作中のインスタンス abcd1234efgh56 の GPU は RTX 3090 です(選んでいる GPU: RTX 4090)。切り替えるには、「停止」を実行してから起動してください
-```
-
-In English:
-
-```text
-[katago-gaas] The running instance abcd1234efgh56 uses an RTX 3090 (selected GPU: RTX 4090). To switch GPUs, run Stop and start again.
+[katago-gaas] Running instance abcd1234efgh56 uses RTX 3090 (selected GPU: RTX 4090). To switch GPUs, run "Stop" and start again.
 ```
 
 To switch to an RTX 4090, run `stop` first, then run `start` or `session` again.
@@ -173,15 +158,8 @@ katago-gaas.exe session
 Run `status` to check the IDs of the instances you want to destroy. The following excerpt shows 2 stopped instances on RunPod.
 
 ```text
-[katago-gaas] インスタンス abcd1234efgh56: 停止中(RTX 4090。GPU の課金なし。ディスク料金 月 $2.00)
-[katago-gaas] インスタンス wxyz5678ijkl90: 停止中(RTX 5090。GPU の課金なし。ディスク料金 月 $2.00)
-```
-
-In English:
-
-```text
-[katago-gaas] Instance abcd1234efgh56: Stopped (RTX 4090. No GPU charges. Disk charges $2.00/month.)
-[katago-gaas] Instance wxyz5678ijkl90: Stopped (RTX 5090. No GPU charges. Disk charges $2.00/month.)
+[katago-gaas] Instance abcd1234efgh56: Stopped (RTX 4090, no GPU charges, disk charges: $2.00/month)
+[katago-gaas] Instance wxyz5678ijkl90: Stopped (RTX 5090, no GPU charges, disk charges: $2.00/month)
 ```
 
 This example keeps the RTX 4090 and destroys only the RTX 5090.
@@ -199,9 +177,7 @@ Separate multiple IDs with spaces. **If you omit the IDs, katago-gaas destroys a
 
 Here is an excerpt from the message displayed when another operation is in progress.
 
-> ほかの操作(起動や破棄)が進行中のため、インスタンスを選んで破棄することはできません(何も破棄していません)。
->
-> *Another start or destroy operation is in progress. Cannot destroy individual instances. No instances were destroyed.*
+> Another start or destroy operation is in progress. Cannot destroy individual instances. No instances were destroyed.
 
 If you omit the IDs, katago-gaas cancels any startup process in progress and destroys all KataGo instances.
 
@@ -214,6 +190,7 @@ You can also specify each setting in `katago-gaas.ini` using an environment vari
 | `SERVICE` | Set to `vastai` or `runpod`. |
 | `GPU` | Set to `RTX 3090`, `RTX 4090`, or `RTX 5090`. |
 | `USE_SPARES` | On either provider, set to `1` to use spare instances or `0` (default) to disable them. |
+| `UI_LANG` | Set the display language to `ja` (Japanese) or `en` (English). |
 | `KATAGO_GAAS_HOME` | Specifies the home folder used as the base location for SSH files and other files. |
 | `KATAGO_GAAS_STATE_DIR` | Specifies the folder for settings, logs, lock files, and other files. |
 

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -120,9 +119,9 @@ func (a *App) stop(ctx context.Context, opts stopOpts) int {
 		return 1
 	}
 	credit := a.creditText(ctx)
-	diskText := "月 $" + formatMoney(disk)
+	diskText := trf("月 $%s", formatMoney(disk))
 	if len(mine) > 1 {
-		diskText = fmt.Sprintf("%d 台で月 $%s", len(mine), formatMoney(disk))
+		diskText = trf("%d 台で月 $%s", len(mine), formatMoney(disk))
 	}
 	switch {
 	case len(mine) == 0 && final.others() != 0:
@@ -291,7 +290,7 @@ func (a *App) status(ctx context.Context) int {
 	for _, i := range mine {
 		gpu := ""
 		if len(mine) > 1 && i.GPUName != "" {
-			gpu = i.GPUName + "。" // 複数あるときは、見分けられるように GPU の種類を添える
+			gpu = trf("%s。", i.GPUName) // 複数あるときは、見分けられるように GPU の種類を添える
 		}
 		switch {
 		case i.stopped():

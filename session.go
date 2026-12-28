@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,7 +31,7 @@ func (a *App) lizzieCommand() (*exec.Cmd, error) {
 		exe = filepath.Join(a.cfg.LizzieDir, exe)
 	}
 	if _, err := exec.LookPath(exe); err != nil {
-		return nil, fmt.Errorf("LizzieYzy を起動するプログラムが見つかりません: %s", exe)
+		return nil, errf("LizzieYzy を起動するプログラムが見つかりません: %s", exe)
 	}
 	cmd := exec.Command(exe, parts[1:]...)
 	cmd.Dir = a.cfg.LizzieDir

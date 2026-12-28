@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
-	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -137,7 +136,7 @@ func homeDir(getenv func(string) string) (string, error) {
 	}
 	h, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("ホームフォルダが分かりません: %w", err)
+		return "", errf("ホームフォルダが分かりません: %w", err)
 	}
 	return h, nil
 }
@@ -160,11 +159,11 @@ func readIni(path string, lenient bool) (map[string]string, error) {
 		return m, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("設定ファイルを読めません: %s", path)
+		return nil, errf("設定ファイルを読めません: %s", path)
 	}
 	if !plainText(data) {
 		// メモ帳以外で作ると UTF-16 になっていることがある。読み違えないよう、扱わない。
-		return m, fmt.Errorf("%s の文字コードを読めません(UTF-8 で保存し直してください)", path)
+		return m, errf("%s の文字コードを読めません(UTF-8 で保存し直してください)", path)
 	}
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	n := 0
@@ -177,7 +176,7 @@ func readIni(path string, lenient bool) (map[string]string, error) {
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
 			// 行の中身は表示しない(書き間違えた行に API キーなどが含まれていることがある)。
-			err := fmt.Errorf("%s の %d 行目を読めません(KEY=VALUE の形で書いてください)", path, n)
+			err := errf("%s の %d 行目を読めません(KEY=VALUE の形で書いてください)", path, n)
 			if !lenient {
 				return nil, err
 			}
@@ -234,7 +233,7 @@ func loadConfigMode(defDir string, getenv func(string) string, lenient bool) (cf
 	}
 	// bad は項目の誤りを扱う。lenient でなければエラーにし、lenient なら記録して既定値を使わせる。
 	bad := func(format string, args ...any) error {
-		e := fmt.Errorf(format, args...)
+		e := errf(format, args...)
 		if lenient {
 			warns = append(warns, e.Error())
 			return nil
@@ -369,6 +368,13 @@ func loadConfigMode(defDir string, getenv func(string) string, lenient bool) (cf
 			return nil, warns, err
 		}
 	}
+	if v := get("UI_LANG", ""); v != "" {
+		if _, ok := parseLang(v); !ok {
+			if err := bad("UI_LANG は ja か en で指定してください: %s", v); err != nil {
+				return nil, warns, err
+			}
+		}
+	}
 	if len(c.GPUNames) == 0 {
 		if err := bad("GPU_NAMES が空です"); err != nil {
 			return nil, warns, err
@@ -423,12 +429,12 @@ func (c *Config) keepGPUHint(have string) string {
 		for _, p := range gpuPresets {
 			for _, n := range p.Names {
 				if strings.EqualFold(strings.TrimSpace(have), n) {
-					return "いまの GPU を使うには、GPU の選択を " + p.Name + " に戻してください"
+					return trf("いまの GPU を使うには、GPU の選択を %s に戻してください", p.Name)
 				}
 			}
 		}
 	}
-	return "いまの GPU(" + have + ")を使うには、設定ファイルの GPU と GPU_NAMES を見直してください"
+	return trf("いまの GPU(%s)を使うには、設定ファイルの GPU と GPU_NAMES を見直してください", have)
 }
 
 // matchesGPU は、インスタンスの GPU が、いま借りる対象にしている種類かどうか。
@@ -475,7 +481,7 @@ func safeAPIBase(base, host string) bool {
 }
 
 // errNoAPIKey は「API キーがまだ設定されていない」ことを表す。
-var errNoAPIKey = errors.New("API キーが設定されていません")
+var errNoAPIKey error = msgErr("API キーが設定されていません")
 
 // loadAPIKey はサービスの API キーを読む。優先順は次のとおり(vast.ai の場合)。
 //  1. 環境変数 VAST_API_KEY
@@ -491,10 +497,10 @@ func loadAPIKey(svc *service, stateDir string, getenv func(string) string) (stri
 	}
 	if path := getenv(svc.KeyFileEnv); path != "" {
 		// 値は表示しない(ファイル名の代わりにキーそのものを入れてしまう間違いがあり得る)。
-		what := "環境変数 " + svc.KeyFileEnv + " が指すファイル"
+		what := trf("環境変数 %s が指すファイル", svc.KeyFileEnv)
 		b, err := os.ReadFile(path)
 		if err != nil {
-			return "", fmt.Errorf("%s の API キーを読めません: %s", svc.Name, what)
+			return "", errf("%s の API キーを読めません: %s", svc.Name, what)
 		}
 		return cleanKey(svc, string(b), what)
 	}
@@ -503,11 +509,11 @@ func loadAPIKey(svc *service, stateDir string, getenv func(string) string) (stri
 	if b, err := os.ReadFile(store); err == nil {
 		plain, err := unprotect(b)
 		if err != nil {
-			return "", fmt.Errorf("保存した %s の API キーを読めません(初期設定でもう一度入力してください): %s", svc.Name, store)
+			return "", errf("保存した %s の API キーを読めません(初期設定でもう一度入力してください): %s", svc.Name, store)
 		}
 		return cleanKey(svc, string(plain), store)
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("保存した %s の API キーを読めません: %s", svc.Name, store)
+		return "", errf("保存した %s の API キーを読めません: %s", svc.Name, store)
 	}
 	home, err := homeDir(getenv)
 	if err != nil {
@@ -515,11 +521,11 @@ func loadAPIKey(svc *service, stateDir string, getenv func(string) string) (stri
 	}
 	path := filepath.Join(append([]string{home}, svc.KeyFile...)...)
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("%s の %w", svc.Name, errNoAPIKey)
+		return "", errf("%s の %w", svc.Name, errNoAPIKey)
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return "", fmt.Errorf("%s の API キーを読めません: %s", svc.Name, path)
+		return "", errf("%s の API キーを読めません: %s", svc.Name, path)
 	}
 	return cleanKey(svc, string(b), path)
 }
@@ -527,7 +533,7 @@ func loadAPIKey(svc *service, stateDir string, getenv func(string) string) (stri
 func cleanKey(svc *service, raw, path string) (string, error) {
 	key := strings.TrimSpace(strings.TrimPrefix(raw, "\ufeff"))
 	if !validKey(key) {
-		return "", fmt.Errorf("%s の API キーのファイルの中身が正しくありません: %s", svc.Name, path)
+		return "", errf("%s の API キーのファイルの中身が正しくありません: %s", svc.Name, path)
 	}
 	return key, nil
 }
@@ -548,7 +554,7 @@ func validKey(key string) bool {
 // saveAPIKey は API キーを stateDir に保存する(Windows ではユーザーごとに暗号化する)。
 func saveAPIKey(svc *service, stateDir, key string) error {
 	if !validKey(key) {
-		return errors.New("API キーの形が正しくありません")
+		return errors.New(tr("API キーの形が正しくありません"))
 	}
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		return err
@@ -576,12 +582,12 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 // setIni は設定ファイルの1項目を書き換える(無ければ足す)。ほかの行はそのまま残す。
 func setIni(path, key, value string) error {
 	if strings.ContainsAny(key+value, "\r\n") || strings.Contains(key, "=") {
-		return errors.New("設定に使えない文字が含まれています")
+		return errors.New(tr("設定に使えない文字が含まれています"))
 	}
 	var lines []string
 	if b, err := os.ReadFile(path); err == nil {
 		if !plainText(b) {
-			return fmt.Errorf("%s の文字コードを読めません(UTF-8 で保存し直してください)", path)
+			return errf("%s の文字コードを読めません(UTF-8 で保存し直してください)", path)
 		}
 		text := strings.ReplaceAll(strings.TrimPrefix(string(b), "\ufeff"), "\r\n", "\n")
 		lines = strings.Split(strings.TrimRight(text, "\n"), "\n")

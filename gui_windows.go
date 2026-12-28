@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -136,6 +137,7 @@ const (
 	cService // 使うサービスの選択欄
 	cSpare   // 「再開できないときは別の GPU の予備を使う」
 	cPickGo  // 破棄するインスタンスを選ぶウィンドウの「選んだものを破棄」
+	cLang    // 表示の言語の選択欄
 )
 
 // 選択欄(COMBOBOX)の合図と指示
@@ -223,10 +225,11 @@ func u16(s string) *uint16 {
 type gui struct {
 	hwnd, hStatus, hDetail, hStart, hStop, hDestroy, hLog, hSetup, hRefresh, hSite uintptr
 	hGPU, hGPUHint, hService, hSpare                                               uintptr
+	hLang, hLblService, hLblGPU                                                    uintptr
 	font, bigFont                                                                  uintptr
 	scale                                                                          float64
 	imlStart, imlSetup                                                             uintptr // 1 つ目のボタンの絵柄(「起動」用と「初期設定をする」用)
-	startLabel                                                                     string  // いまの 1 つ目のボタンの名前
+	startMode                                                                      int     // いまの 1 つ目のボタン(0: まだ決めていない、1: 「起動」、2: 「初期設定をする」)
 	hTip                                                                           uintptr // ボタンの名前を出す部品
 
 	getenv func(string) string
@@ -402,18 +405,18 @@ func (g *gui) updateButtons() {
 	idle := g.busy == ""
 	hasKey := g.app.cfg.APIKey != ""
 	// 1 つ目のボタンは、初期設定が済むまでは「初期設定をする」(歯車)、済んだら「起動」(三角)になる。
-	label, iml := "起動", g.imlStart
+	mode, label, iml := 1, tr("起動"), g.imlStart
 	if len(g.needs) > 0 {
-		label, iml = "初期設定をする", g.imlSetup
+		mode, label, iml = 2, tr("初期設定をする"), g.imlSetup
 	}
-	if label != g.startLabel {
-		g.startLabel = label
+	if mode != g.startMode {
+		g.startMode = mode
 		text := label
 		if !g.setButtonGlyph(g.hStart, iml) {
 			// 絵柄を付けられないときは、どちらの状態も文字で表示する(前の絵柄を残さない)。
 			g.imlStart, g.imlSetup = 0, 0
 			if len(g.needs) > 0 {
-				text = "設定" // ボタンに収まる長さにする
+				text = tr("設定") // ボタンに収まる長さにする
 			}
 		}
 		setText(g.hStart, text)
@@ -428,6 +431,7 @@ func (g *gui) updateButtons() {
 	enable(g.hGPU, idle && !g.app.cfg.GPUCustom)
 	enable(g.hService, idle)
 	enable(g.hSpare, idle)
+	enable(g.hLang, idle)
 }
 
 // syncSpare は、「再開できないときは別の GPU の予備を使う」の欄を、いまの設定に合わせる。
@@ -492,7 +496,9 @@ func (g *gui) syncService() {
 			pSendMessage.Call(g.hService, cbSetCurSel, uintptr(i), 0)
 		}
 	}
-	setText(g.hSite, cur.Name+" の管理画面")
+	site := trf("%s の管理画面", cur.Name)
+	setText(g.hSite, site)
+	g.setTip(g.hSite, cSite, site)
 	enable(g.hService, g.busy == "")
 }
 
@@ -533,7 +539,7 @@ func (g *gui) syncGPU() {
 	pSendMessage.Call(g.hGPU, cbResetContent, 0, 0)
 	if cfg.GPUCustom {
 		// 設定ファイルで検索する名前を直接指定しているときは、画面からは変えない
-		pSendMessage.Call(g.hGPU, cbAddString, 0, uintptr(unsafe.Pointer(u16("設定ファイルの指定"))))
+		pSendMessage.Call(g.hGPU, cbAddString, 0, uintptr(unsafe.Pointer(u16(tr("設定ファイルの指定")))))
 		pSendMessage.Call(g.hGPU, cbSetCurSel, 0, 0)
 	} else {
 		for i, p := range gpuPresets {
@@ -543,9 +549,9 @@ func (g *gui) syncGPU() {
 			}
 		}
 	}
-	hint := fmt.Sprintf("料金の上限 $%s/時 ・ ディスク %d GB", cfg.MaxPrice, cfg.DiskGB)
+	hint := trf("料金の上限 $%s/時 ・ ディスク %d GB", cfg.MaxPrice, cfg.DiskGB)
 	if cfg.GPUCustom {
-		hint = strings.Join(cfg.GPUNames, " / ") + " ・ " + hint
+		hint = strings.Join(cfg.GPUNames, " / ") + tr(" ・ ") + hint
 	}
 	setText(g.hGPUHint, hint)
 	enable(g.hGPU, g.busy == "" && !cfg.GPUCustom)
@@ -581,6 +587,63 @@ func (g *gui) onGPU() {
 	g.refresh()
 }
 
+// langNames は、表示の言語の選択欄に並べる名前(langJA、langEN の順)。
+var langNames = []string{"日本語", "English"}
+
+// syncLang は、言語の選択欄を、いまの表示の言語に合わせる。
+func (g *gui) syncLang() {
+	pSendMessage.Call(g.hLang, cbSetCurSel, uintptr(lang()), 0)
+}
+
+// applyLang は、作ったときに文字を入れた部品を、いまの表示の言語に書き換える。
+// 状態の表示や選択欄の横の説明は、このあとの読み直しと状態の確認で書き換わる。
+func (g *gui) applyLang() {
+	setText(g.hLblService, tr("サービス:"))
+	setText(g.hLblGPU, tr("借りる GPU:"))
+	setText(g.hSpare, tr("再開できないときは別の GPU の予備を使う"))
+	setText(g.hSetup, tr("初期設定"))
+	setText(g.hRefresh, tr("状態を更新"))
+	g.setTip(g.hSetup, cSetup, tr("初期設定"))
+	g.setTip(g.hRefresh, cRefresh, tr("状態を更新"))
+	setText(g.hStop, tr("停止"))
+	setText(g.hDestroy, tr("破棄"))
+	g.setTip(g.hStop, cStop, tr("停止"))
+	g.setTip(g.hDestroy, cDestroy, tr("破棄"))
+	g.startMode = 0 // 1 つ目のボタンの名前は updateButtons が付け直す
+	g.syncLang()
+}
+
+// onLang は、選択欄で表示の言語が選ばれたときの処理。設定ファイルに保存して読み直す。
+func (g *gui) onLang() {
+	if g.busy != "" {
+		g.syncLang()
+		return
+	}
+	i, _, _ := pSendMessage.Call(g.hLang, cbGetCurSel, 0, 0)
+	if int(i) < 0 || int(i) >= len(langNames) || langID(i) == lang() {
+		return
+	}
+	want := langID(i)
+	err := os.MkdirAll(g.app.cfg.StateDir, 0o700)
+	if err == nil {
+		err = setIni(g.app.cfg.iniPath(), "UI_LANG", want.code())
+	}
+	if err != nil {
+		g.app.say("表示の言語を保存できませんでした: %v", err)
+		g.syncLang()
+		return
+	}
+	g.reload(false)
+	if lang() == want {
+		g.app.say("表示の言語を %s にしました", langNames[want])
+	} else {
+		g.app.say("表示の言語を変えられませんでした(環境変数 UI_LANG が設定されていると、そちらが使われます)")
+		g.syncLang()
+	}
+	g.otherNote = ""
+	g.refresh()
+}
+
 func elapsedText(d time.Duration) string {
 	s := int(d.Seconds())
 	if s < 3600 {
@@ -594,19 +657,19 @@ func (g *gui) showPhase() {
 	el := elapsedText(time.Since(g.phaseSince))
 	switch g.phase {
 	case phasePreparing:
-		g.setStatus("GPU を準備しています…", "経過 "+el+" ・ 準備ができると LizzieYzy が開きます")
+		g.setStatus(tr("GPU を準備しています…"), trf("経過 %s ・ 準備ができると LizzieYzy が開きます", el))
 	case phaseAnalyzing:
-		d := "経過 " + el
+		d := trf("経過 %s", el)
 		if g.price > 0 {
 			name := "GPU"
 			if g.gpuName != "" {
 				name = g.gpuName
 			}
-			d += fmt.Sprintf(" ・ %s $%.3f/時", name, g.price)
+			d += trf(" ・ %s $%.3f/時", name, g.price)
 		}
-		g.setStatus("解析中(LizzieYzy を閉じると GPU を停止します)", d)
+		g.setStatus(tr("解析中(LizzieYzy を閉じると GPU を停止します)"), d)
 	case phaseStopping:
-		g.setStatus("GPU を停止しています…", "経過 "+el+" ・ 停止を確認するまでお待ちください")
+		g.setStatus(tr("GPU を停止しています…"), trf("経過 %s ・ 停止を確認するまでお待ちください", el))
 	}
 }
 
@@ -660,13 +723,13 @@ func (g *gui) refresh() {
 		})
 	}()
 	if app.cfg.APIKey == "" {
-		g.setStatus("初期設定が必要です", "「初期設定」を押して、"+app.cfg.svc().Name+" の API キーなどを設定してください")
+		g.setStatus(tr("初期設定が必要です"), trf("「初期設定」を押して、%s の API キーなどを設定してください", app.cfg.svc().Name))
 		return
 	}
 	if len(g.needs) > 0 {
-		g.setStatus("初期設定が必要です", "未設定: "+strings.Join(g.needs, "、"))
+		g.setStatus(tr("初期設定が必要です"), trf("未設定: %s", strings.Join(g.needs, tr("、"))))
 	} else {
-		g.setStatus("状態を確認しています…", "")
+		g.setStatus(tr("状態を確認しています…"), "")
 	}
 	go func() {
 		ctx := context.Background()
@@ -690,7 +753,7 @@ func (g *gui) refresh() {
 
 func (g *gui) showSnapshot(l *listing, err error, credit string, pending bool) {
 	if err != nil {
-		g.setStatus("状態を取得できませんでした", "インターネット接続を確かめて「状態を更新」を押してください")
+		g.setStatus(tr("状態を取得できませんでした"), tr("インターネット接続を確かめて「状態を更新」を押してください"))
 		return
 	}
 	mine := l.mine()
@@ -702,65 +765,65 @@ func (g *gui) showSnapshot(l *listing, err error, credit string, pending bool) {
 			runningPrice = mine[i].DphTotal
 		}
 		disk += mine[i].monthlyDisk()
-		if n := mine[i].GPUName; n != "" && !strings.Contains("・"+strings.Join(names, "・")+"・", "・"+n+"・") {
+		if n := mine[i].GPUName; n != "" && !slices.Contains(names, n) {
 			names = append(names, n)
 		}
 	}
 	sort.SliceStable(names, func(a, b int) bool { return gpuRank(names[a]) < gpuRank(names[b]) })
-	bal := "残高 $" + credit
+	bal := trf("残高 $%s", credit)
 	var status, detail string
 	switch {
 	case running > 0:
-		status = "GPU が動いています(課金中)"
-		detail = bal + " ・ 使い終わったら「停止」を押してください"
+		status = tr("GPU が動いています(課金中)")
+		detail = trf("%s ・ 使い終わったら「停止」を押してください", bal)
 		if running == 1 && runningPrice > 0 {
-			detail = fmt.Sprintf("GPU $%.3f/時 ・ ", runningPrice) + detail
+			detail = trf("GPU $%.3f/時 ・ %s", runningPrice, detail)
 		}
 	case pending:
 		// 前からある停止中のインスタンスが見えていても、借りる要求の結果はまだ分かっていない
-		status = "借りる要求の結果を確認できていません"
-		detail = bal + " ・ 数分後に「状態を更新」を押してください"
+		status = tr("借りる要求の結果を確認できていません")
+		detail = trf("%s ・ 数分後に「状態を更新」を押してください", bal)
 	case len(mine) == 0 && l.others() != 0:
 		// このプログラムの対象外のインスタンスがあるので、課金が無いとは言い切らない
-		status = "KataGo 用のインスタンスなし"
-		detail = bal + fmt.Sprintf(" ・ ほかのインスタンスが %d 件あります(「%s の管理画面」で確認してください)", l.others(), g.app.cfg.svc().Name)
+		status = tr("KataGo 用のインスタンスなし")
+		detail = trf("%s ・ ほかのインスタンスが %d 件あります(「%s の管理画面」で確認してください)", bal, l.others(), g.app.cfg.svc().Name)
 	case len(mine) == 0:
-		status = "インスタンスなし(課金は発生していません)"
-		detail = bal + " ・ 「起動」で新しく借ります(準備に数分かかります)"
+		status = tr("インスタンスなし(課金は発生していません)")
+		detail = trf("%s ・ 「起動」で新しく借ります(準備に数分かかります)", bal)
 	case len(mine) == 1:
-		status = "停止中(GPU の課金なし)"
+		status = tr("停止中(GPU の課金なし)")
 		if l.others() != 0 {
 			// このプログラムの対象外のインスタンスがあるので、課金が無いとは言い切らない
-			status = "KataGo 用の GPU は停止中"
+			status = tr("KataGo 用の GPU は停止中")
 		}
-		detail = "ディスク料金 月 $" + formatMoney(mine[0].monthlyDisk()) + " ・ " + bal
+		detail = trf("ディスク料金 月 $%s ・ %s", formatMoney(mine[0].monthlyDisk()), bal)
 		if name := mine[0].GPUName; name != "" {
-			detail = name + " ・ " + detail
+			detail = name + tr(" ・ ") + detail
 		}
 	case g.app.cfg.spares():
 		// 停止中のインスタンスを GPU の種類ごとに残している
-		status = "停止中(GPU の課金なし)"
+		status = tr("停止中(GPU の課金なし)")
 		if l.others() != 0 {
-			status = "KataGo 用の GPU は停止中"
+			status = tr("KataGo 用の GPU は停止中")
 		}
-		detail = fmt.Sprintf("%d 台 ・ ディスク料金 月 $%s ・ %s", len(mine), formatMoney(disk), bal)
+		detail = trf("%d 台 ・ ディスク料金 月 $%s ・ %s", len(mine), formatMoney(disk), bal)
 		if len(names) > 0 {
-			detail = strings.Join(names, "・") + " の " + detail
+			detail = trf("%s の %s", strings.Join(names, tr("・")), detail)
 		}
 	default:
-		status = fmt.Sprintf("停止中のインスタンスが %d 件あります", len(mine))
-		detail = bal + " ・ 「破棄」で整理してから起動してください"
+		status = trf("停止中のインスタンスが %d 件あります", len(mine))
+		detail = trf("%s ・ 「破棄」で整理してから起動してください", bal)
 	}
 	if len(g.needs) > 0 {
 		if running == 0 {
 			return // 初期設定の案内を表示したままにする
 		}
-		detail = "未設定: " + strings.Join(g.needs, "、")
+		detail = trf("未設定: %s", strings.Join(g.needs, tr("、")))
 		g.setStatus(status, detail)
 		return
 	}
 	if n := l.others(); n != 0 && len(mine) != 0 {
-		detail += fmt.Sprintf(" ・ ほかのインスタンス %d 件(課金は管理画面で確認)", n)
+		detail += trf(" ・ ほかのインスタンス %d 件(課金は管理画面で確認)", n)
 	}
 	g.setStatus(status, detail)
 }
@@ -792,7 +855,7 @@ func (g *gui) onStart() {
 	}
 	// 読み直した設定(API キーが変わっていることがある)でも初期設定が済んでいることを確かめる
 	if g.needs = g.app.setupNeeds(); len(g.needs) > 0 {
-		g.app.say("初期設定が済んでいません(未設定: %s)。「初期設定」を押してください", strings.Join(g.needs, "、"))
+		g.app.say("初期設定が済んでいません(未設定: %s)。「初期設定」を押してください", strings.Join(g.needs, tr("、")))
 		g.refresh()
 		return
 	}
@@ -802,9 +865,9 @@ func (g *gui) onStart() {
 	app := g.app
 	app.onPhase = func(p string) { g.post(func() { g.setPhase(p) }) }
 	app.confirmSwitch = func(have, want string) bool {
-		q := "いまあるインスタンスの GPU は " + have + " です。\r\n選んでいる GPU は " + want + " です。\r\n\r\n" +
-			"いまのインスタンスを破棄して、" + want + " を新しく借りますか?\r\n" +
-			"(準備に数分かかります。「いいえ」を選ぶと何も変更しません)"
+		q := trf("いまあるインスタンスの GPU は %s です。\r\n選んでいる GPU は %s です。\r\n\r\n"+
+			"いまのインスタンスを破棄して、%s を新しく借りますか?\r\n"+
+			"(準備に数分かかります。「いいえ」を選ぶと何も変更しません)", have, want, want)
 		return ask(g, func() bool { return g.msgBox(g.hwnd, q, mbYesNo|mbQuestion|mbDefault2) == idYes })
 	}
 	go func() {
@@ -836,7 +899,7 @@ func (g *gui) onStop() {
 		}
 	case "":
 		g.begin("stop")
-		g.setStatus("GPU を停止しています…", "停止を確認するまでお待ちください")
+		g.setStatus(tr("GPU を停止しています…"), tr("停止を確認するまでお待ちください"))
 		app := g.app
 		go func() {
 			app.stop(context.Background(), stopOpts{})
@@ -854,7 +917,7 @@ func (g *gui) onDestroy() {
 		return
 	}
 	g.begin("destroy")
-	g.setStatus("インスタンスを確認しています…", "")
+	g.setStatus(tr("インスタンスを確認しています…"), "")
 	app := g.app
 	go func() {
 		// 表示のためだけの取得(記録は変更しない)。取得できなくても、まとめて破棄するかは尋ねる。
@@ -877,14 +940,14 @@ func (g *gui) onDestroy() {
 				if len(mine) > pickMax {
 					app.say("KataGo 用のインスタンスが %d 台あるため、選ぶ画面は出しません(1 台ずつ破棄するときは、コマンドの destroy に ID を指定します)", len(mine))
 				}
-				q := "KataGo 用のインスタンスを、ディスクごと破棄します。\r\n\r\n" +
-					"KataGo 用のインスタンスの課金は完全に止まります。次回は新しく借りるので、準備に数分かかります。\r\n破棄しますか?"
+				q := tr("KataGo 用のインスタンスを、ディスクごと破棄します。\r\n\r\n" +
+					"KataGo 用のインスタンスの課金は完全に止まります。次回は新しく借りるので、準備に数分かかります。\r\n破棄しますか?")
 				if g.msgBox(g.hwnd, q, mbYesNo|mbWarning|mbDefault2) != idYes {
 					g.finish()
 					return
 				}
 			}
-			g.setStatus("インスタンスを破棄しています…", "破棄を確認するまでお待ちください")
+			g.setStatus(tr("インスタンスを破棄しています…"), tr("破棄を確認するまでお待ちください"))
 			go func() {
 				app.destroy(context.Background(), stopOpts{only: only})
 				g.post(g.finish)
@@ -903,30 +966,30 @@ func (g *gui) pickBox(mine []Instance) (ids []string, ok bool) {
 	pGetWindowRect.Call(g.hwnd, uintptr(unsafe.Pointer(&r)))
 	rc := winRect{0, 0, int32(g.px(w)), int32(g.px(h))}
 	pAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&rc)), wsDialog, 0, wsExDlgFrame)
-	dlg, _, _ := pCreateWindowEx.Call(wsExDlgFrame, uintptr(unsafe.Pointer(u16(pickClass))), uintptr(unsafe.Pointer(u16("インスタンスの破棄"))),
+	dlg, _, _ := pCreateWindowEx.Call(wsExDlgFrame, uintptr(unsafe.Pointer(u16(pickClass))), uintptr(unsafe.Pointer(u16(tr("インスタンスの破棄")))),
 		wsDialog, uintptr(r.left+int32(g.px(30))), uintptr(r.top+int32(g.px(60))), uintptr(rc.right-rc.left), uintptr(rc.bottom-rc.top), g.hwnd, 0, hInst, 0)
 	if dlg == 0 {
 		return nil, false
 	}
 	p := &g.pick
 	p.hwnd, p.done, p.ok, p.boxes, p.checked = dlg, false, false, nil, nil
-	g.control(dlg, "STATIC", "破棄するインスタンスを選んでください。\r\n選んだインスタンスは、ディスクごと破棄します(元に戻せません)。", ssNoPrefix, 0, 16, 14, w-32, 40, 0)
+	g.control(dlg, "STATIC", tr("破棄するインスタンスを選んでください。\r\n選んだインスタンスは、ディスクごと破棄します(元に戻せません)。"), ssNoPrefix, 0, 16, 14, w-32, 40, 0)
 	for n := range mine {
 		i := &mine[n]
-		gpu, state := i.GPUName, "停止中"
+		gpu, state := i.GPUName, tr("停止中")
 		if gpu == "" {
 			gpu = "GPU"
 		}
 		if !i.stopped() {
-			state = "停止していません"
+			state = tr("停止していません")
 		}
-		text := fmt.Sprintf("%s ・ %s ・ ディスク料金 月 $%s ・ %s", gpu, state, formatMoney(i.monthlyDisk()), i.ID)
+		text := trf("%s ・ %s ・ ディスク料金 月 $%s ・ %s", gpu, state, formatMoney(i.monthlyDisk()), i.ID)
 		box := g.control(dlg, "BUTTON", text, wsTabStop|bsAutoCheck, 0, 20, top+rowH*n, w-40, 22, 0)
 		pSendMessage.Call(box, bmSetCheck, 1, 0)
 		p.boxes = append(p.boxes, box)
 	}
-	g.control(dlg, "BUTTON", "選んだものを破棄", wsTabStop, 0, w-16-100-8-150, h-16-32, 150, 32, cPickGo)
-	cancel := g.control(dlg, "BUTTON", "キャンセル", wsTabStop|bsDefault, 0, w-16-100, h-16-32, 100, 32, idCancel)
+	g.control(dlg, "BUTTON", tr("選んだものを破棄"), wsTabStop, 0, w-16-100-8-150, h-16-32, 150, 32, cPickGo)
+	cancel := g.control(dlg, "BUTTON", tr("キャンセル"), wsTabStop|bsDefault, 0, w-16-100, h-16-32, 100, 32, idCancel)
 
 	g.modal(dlg, cancel, &p.done)
 	p.hwnd, p.boxes = 0, nil
@@ -956,7 +1019,7 @@ func pickProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 				any = any || r == 1
 			}
 			if !any {
-				g.msgBox(hwnd, "破棄するインスタンスを選んでください。", mbOK|mbInfo)
+				g.msgBox(hwnd, tr("破棄するインスタンスを選んでください。"), mbOK|mbInfo)
 				return 0
 			}
 			p.ok, p.done = true, true
@@ -1007,7 +1070,7 @@ func (g *gui) onSetup() {
 		return
 	}
 	if len(g.app.setupNeeds()) == 0 {
-		q := "初期設定は済んでいます。\r\n\r\n" + g.app.cfg.svc().Name + " の API キーを入れ直しますか?"
+		q := trf("初期設定は済んでいます。\r\n\r\n%s の API キーを入れ直しますか?", g.app.cfg.svc().Name)
 		if g.msgBox(g.hwnd, q, mbYesNo|mbQuestion|mbDefault2) != idYes {
 			return
 		}
@@ -1023,7 +1086,7 @@ func (g *gui) runSetup() {
 	cfg := *g.app.cfg
 	g.setApp(&cfg)
 	g.begin("setup")
-	g.setStatus("初期設定をしています…", "")
+	g.setStatus(tr("初期設定をしています…"), "")
 	app := g.app
 	go func() {
 		ok := app.setup(context.Background(), guiSetupUI{g})
@@ -1072,7 +1135,7 @@ func (u guiSetupUI) PickFolder(message string) (string, bool) {
 		if u.g.msgBox(u.g.hwnd, message, mbOKCancel|mbInfo) != idOK {
 			return res{}
 		}
-		s, ok := u.g.pickFolder("LizzieYzy のフォルダを選んでください")
+		s, ok := u.g.pickFolder(tr("LizzieYzy のフォルダを選んでください"))
 		return res{s, ok}
 	})
 	return r.s, r.ok
@@ -1102,7 +1165,7 @@ func (g *gui) inputBox(message string) (string, bool) {
 	pGetWindowRect.Call(g.hwnd, uintptr(unsafe.Pointer(&r)))
 	rc := winRect{0, 0, int32(g.px(w)), int32(g.px(h))}
 	pAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&rc)), wsDialog, 0, wsExDlgFrame)
-	dlg, _, _ := pCreateWindowEx.Call(wsExDlgFrame, uintptr(unsafe.Pointer(u16(inputClass))), uintptr(unsafe.Pointer(u16(g.app.cfg.svc().Name+" の API キー"))),
+	dlg, _, _ := pCreateWindowEx.Call(wsExDlgFrame, uintptr(unsafe.Pointer(u16(inputClass))), uintptr(unsafe.Pointer(u16(trf("%s の API キー", g.app.cfg.svc().Name)))),
 		wsDialog, uintptr(r.left+int32(g.px(30))), uintptr(r.top+int32(g.px(60))), uintptr(rc.right-rc.left), uintptr(rc.bottom-rc.top), g.hwnd, 0, hInst, 0)
 	if dlg == 0 {
 		return "", false
@@ -1112,8 +1175,8 @@ func (g *gui) inputBox(message string) (string, bool) {
 	g.control(dlg, "STATIC", message, ssNoPrefix, 0, 16, 14, w-32, 150, 0)
 	in.edit = g.control(dlg, "EDIT", "", wsTabStop|esAutoH|esPassword, wsExEdge, 16, 172, w-32, 26, 0)
 	g.control(dlg, "BUTTON", "OK", wsTabStop|bsDefault, 0, w-16-100-8-100, h-16-32, 100, 32, idOK)
-	g.control(dlg, "BUTTON", "キャンセル", wsTabStop, 0, w-16-100, h-16-32, 100, 32, idCancel)
-	g.control(dlg, "BUTTON", "キーのページを開く", wsTabStop, 0, 16, h-16-32, 170, 32, cKeyPage)
+	g.control(dlg, "BUTTON", tr("キャンセル"), wsTabStop, 0, w-16-100, h-16-32, 100, 32, idCancel)
+	g.control(dlg, "BUTTON", tr("キーのページを開く"), wsTabStop, 0, 16, h-16-32, 170, 32, cKeyPage)
 
 	g.modal(dlg, in.edit, &in.done)
 	in.hwnd, in.edit = 0, 0
@@ -1156,16 +1219,16 @@ func (g *gui) onClose() {
 	case "session":
 		if g.stopRequested || g.phase == phaseStopping {
 			g.closeWhenDone = true
-			g.msgBox(g.hwnd, "GPU を停止しています。\r\n停止を確認したら、このウィンドウは自動で閉じます。", mbOK|mbInfo)
+			g.msgBox(g.hwnd, tr("GPU を停止しています。\r\n停止を確認したら、このウィンドウは自動で閉じます。"), mbOK|mbInfo)
 			return
 		}
-		q := "解析セッションの途中です。\r\n\r\nGPU を停止して終了しますか?\r\n(LizzieYzy が開いていれば、そのまま残ります)"
+		q := tr("解析セッションの途中です。\r\n\r\nGPU を停止して終了しますか?\r\n(LizzieYzy が開いていれば、そのまま残ります)")
 		if g.msgBox(g.hwnd, q, mbYesNo|mbWarning|mbDefault2) == idYes && g.busy == "session" {
 			g.closeWhenDone = true
 			g.onStop()
 		}
 	default:
-		g.msgBox(g.hwnd, "処理の途中です。終わるまでお待ちください。", mbOK|mbInfo)
+		g.msgBox(g.hwnd, tr("処理の途中です。終わるまでお待ちください。"), mbOK|mbInfo)
 	}
 }
 
@@ -1202,6 +1265,10 @@ func mainProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			if (wp>>16)&0xffff == 0 { // 押された
 				g.onSpare()
 			}
+		case cLang:
+			if (wp>>16)&0xffff == cbnSelChange {
+				g.onLang()
+			}
 		}
 		return 0
 	case wmTimer:
@@ -1237,6 +1304,12 @@ func (g *gui) reload(strict bool) bool {
 	if g.busy != "" {
 		return false
 	}
+	// 表示の言語は、設定を読む前に決める(設定の誤りの知らせも、その言語で出す)。
+	prev := lang()
+	initLang(g.defDir, g.getenv)
+	if lang() != prev {
+		g.applyLang()
+	}
 	cfg, warns, err := loadConfigMode(g.defDir, g.getenv, true)
 	if err != nil {
 		g.app.say("設定を読めません: %v", err)
@@ -1255,7 +1328,7 @@ func (g *gui) reload(strict bool) bool {
 	if g.cfgBad != "" {
 		g.app.say("設定に誤りがあります: %s", g.cfgBad)
 		if strict {
-			g.msgBox(g.hwnd, "設定に誤りがあるため、解析を始められません。\r\n\r\n"+g.cfgBad+"\r\n\r\n設定ファイル: "+cfg.iniPath(), mbOK|mbError)
+			g.msgBox(g.hwnd, trf("設定に誤りがあるため、解析を始められません。\r\n\r\n%s\r\n\r\n設定ファイル: %s", g.cfgBad, cfg.iniPath()), mbOK|mbError)
 			g.updateButtons()
 			return false
 		}
@@ -1280,6 +1353,7 @@ func fatalBox(text string) int {
 // runGUI は操作用のウィンドウを開いて、閉じられるまで動く。戻り値は終了コード。
 func runGUI(getenv func(string) string) int {
 	runtime.LockOSThread()
+	initLangFor(getenv)
 	if pSetDpiAwarenessCtx.Find() == nil {
 		pSetDpiAwarenessCtx.Call(^uintptr(1)) // システムの倍率に合わせる(-2)
 	} else {
@@ -1295,10 +1369,10 @@ func runGUI(getenv func(string) string) int {
 	}
 	cfg, warns, err := loadConfigMode(defDir, getenv, true)
 	if err != nil {
-		return fatalBox("設定を読めません。\r\n\r\n" + err.Error())
+		return fatalBox(trf("設定を読めません。\r\n\r\n%s", err.Error()))
 	}
 	if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
-		return fatalBox("フォルダを作れません。\r\n\r\n" + cfg.StateDir)
+		return fatalBox(trf("フォルダを作れません。\r\n\r\n%s", cfg.StateDir))
 	}
 
 	// 同じ設定フォルダを使うウィンドウは1つだけにする。すでにあれば、それを手前に出して終わる。
@@ -1355,7 +1429,7 @@ func runGUI(getenv func(string) string) int {
 	g.hwnd, _, _ = pCreateWindowEx.Call(0, uintptr(unsafe.Pointer(u16(mainClass))), uintptr(unsafe.Pointer(u16(appTitle))),
 		wsMainWindow, uintptr(x), uintptr(y), uintptr(ww), uintptr(wh), 0, 0, hInst, 0)
 	if g.hwnd == 0 {
-		return fatalBox("ウィンドウを作れませんでした。")
+		return fatalBox(tr("ウィンドウを作れませんでした。"))
 	}
 	if icon != 0 {
 		pSendMessage.Call(g.hwnd, wmSetIcon, 1, icon)
@@ -1368,41 +1442,66 @@ func runGUI(getenv func(string) string) int {
 	const bx = m + iw - 3*bw - 2*bgap
 	g.hStatus = g.control(g.hwnd, "STATIC", "", ssNoPrefix, 0, m, 16, bx-m-12, 30, 0)
 	pSendMessage.Call(g.hStatus, wmSetFont, g.bigFont, 1)
-	g.hStart = g.control(g.hwnd, "BUTTON", "起動", wsTabStop|bsDefault, 0, bx, by, bw, bh, cStart)
-	g.hStop = g.control(g.hwnd, "BUTTON", "停止", wsTabStop, 0, bx+bw+bgap, by, bw, bh, cStop)
-	g.hDestroy = g.control(g.hwnd, "BUTTON", "破棄", wsTabStop, 0, bx+2*(bw+bgap), by, bw, bh, cDestroy)
+	g.hStart = g.control(g.hwnd, "BUTTON", tr("起動"), wsTabStop|bsDefault, 0, bx, by, bw, bh, cStart)
+	g.hStop = g.control(g.hwnd, "BUTTON", tr("停止"), wsTabStop, 0, bx+bw+bgap, by, bw, bh, cStop)
+	g.hDestroy = g.control(g.hwnd, "BUTTON", tr("破棄"), wsTabStop, 0, bx+2*(bw+bgap), by, bw, bh, cDestroy)
 	glyph := int(g.px(16))
 	g.imlStart = glyphImageList(glyph, colorStart, glyphPlay, glyphPlayLine)
 	g.imlSetup = glyphImageList(glyph, colorSetup, glyphSetup)
 	if g.imlStart == 0 || g.imlSetup == 0 {
 		g.imlStart, g.imlSetup = 0, 0 // 片方だけ作れたときも、1 つ目のボタンは文字で表示する
 	}
-	g.startLabel = "起動"
+	g.startMode = 1
 	if !g.setButtonGlyph(g.hStart, g.imlStart) {
 		g.imlStart, g.imlSetup = 0, 0
 	}
 	g.setButtonGlyph(g.hStop, glyphImageList(glyph, colorStop, glyphStop, glyphStopLine))
 	g.setButtonGlyph(g.hDestroy, glyphImageList(glyph, colorDestroy, glyphDelete))
-	g.addTip(g.hStart, cStart, bx, by, bw, bh, "起動")
-	g.addTip(g.hStop, cStop, bx+bw+bgap, by, bw, bh, "停止")
-	g.addTip(g.hDestroy, cDestroy, bx+2*(bw+bgap), by, bw, bh, "破棄")
+	g.addTip(g.hStart, cStart, bx, by, bw, bh, tr("起動"))
+	g.addTip(g.hStop, cStop, bx+bw+bgap, by, bw, bh, tr("停止"))
+	g.addTip(g.hDestroy, cDestroy, bx+2*(bw+bgap), by, bw, bh, tr("破棄"))
 	g.hDetail = g.control(g.hwnd, "STATIC", "", ssNoPrefix, 0, m, 62, iw, 22, 0)
 	// 選択欄。高さには、開いたときの一覧の分を含める
 	const y2 = 96
-	g.control(g.hwnd, "STATIC", "サービス:", ssNoPrefix, 0, m, y2+4, 76, 22, 0)
+	g.hLblService = g.control(g.hwnd, "STATIC", tr("サービス:"), ssNoPrefix, 0, m, y2+4, 76, 22, 0)
 	g.hService = g.control(g.hwnd, "COMBOBOX", "", wsTabStop|wsVScroll|cbsDropDownList, 0, m+78, y2, 150, 200, cService)
-	g.hSpare = g.control(g.hwnd, "BUTTON", "再開できないときは別の GPU の予備を使う", wsTabStop|bsAutoCheck, 0, m+240, y2+2, iw-240, 22, cSpare)
-	g.control(g.hwnd, "STATIC", "借りる GPU:", ssNoPrefix, 0, m, y2+36, 76, 22, 0)
+	g.hSpare = g.control(g.hwnd, "BUTTON", tr("再開できないときは別の GPU の予備を使う"), wsTabStop|bsAutoCheck, 0, m+240, y2+2, iw-240, 22, cSpare)
+	g.hLblGPU = g.control(g.hwnd, "STATIC", tr("借りる GPU:"), ssNoPrefix, 0, m, y2+36, 76, 22, 0)
 	g.hGPU = g.control(g.hwnd, "COMBOBOX", "", wsTabStop|wsVScroll|cbsDropDownList, 0, m+78, y2+32, 150, 200, cGPU)
 	g.hGPUHint = g.control(g.hwnd, "STATIC", "", ssNoPrefix, 0, m+240, y2+36, iw-240, 22, 0)
 	// 記録欄と、下のボタン
 	const y3, y4 = y2 + 68, ch - 12 - 30
 	g.hLog = g.control(g.hwnd, "EDIT", "", wsTabStop|wsVScroll|esMultiline|esReadOnly|esAutoV, wsExEdge, m, y3, iw, y4-12-y3, 0)
 	pSendMessage.Call(g.hLog, emSetLimit, 0, 0)
-	g.hSetup = g.control(g.hwnd, "BUTTON", "初期設定", wsTabStop, 0, m, y4, 120, 30, cSetup)
-	g.hRefresh = g.control(g.hwnd, "BUTTON", "状態を更新", wsTabStop, 0, m+130, y4, 120, 30, cRefresh)
-	g.hSite = g.control(g.hwnd, "BUTTON", "", wsTabStop, 0, m+260, y4, 170, 30, cSite)
-	g.control(g.hwnd, "STATIC", "v"+version, ssNoPrefix|0x0002, 0, m+440, y4+6, iw-440, 20, 0) // 右寄せ
+	// 下の段の左: 補助の操作 3 つ。上の段と同じく絵柄だけのボタンにして、マウスを載せたときに名前を出す。
+	// 絵柄を作れない環境では、これまでどおり文字のボタンを並べる。
+	// 線だけの絵柄は細く見えるので、少し太らせる。
+	imlSetup := glyphImageListBold(glyph, colorSetup, boldSetup*glyph/16, glyphSetup)
+	imlRefresh := glyphImageListBold(glyph, colorRefresh, boldLine*glyph/16, glyphRefresh)
+	imlSite := glyphImageListBold(glyph, colorSite, boldLine*glyph/16, glyphOpenNew, glyphGlobe)
+	tx, tw := [3]int{m, m + 130, m + 260}, [3]int{120, 120, 170}
+	icons := imlSetup != 0 && imlRefresh != 0 && imlSite != 0
+	if icons {
+		tx, tw = [3]int{m, m + bw + bgap, m + 2*(bw+bgap)}, [3]int{bw, bw, bw}
+	}
+	g.hSetup = g.control(g.hwnd, "BUTTON", tr("初期設定"), wsTabStop, 0, tx[0], y4, tw[0], 30, cSetup)
+	g.hRefresh = g.control(g.hwnd, "BUTTON", tr("状態を更新"), wsTabStop, 0, tx[1], y4, tw[1], 30, cRefresh)
+	g.hSite = g.control(g.hwnd, "BUTTON", "", wsTabStop, 0, tx[2], y4, tw[2], 30, cSite)
+	if icons {
+		g.setButtonGlyph(g.hSetup, imlSetup)
+		g.setButtonGlyph(g.hRefresh, imlRefresh)
+		g.setButtonGlyph(g.hSite, imlSite)
+		g.addTip(g.hSetup, cSetup, tx[0], y4, tw[0], 30, tr("初期設定"))
+		g.addTip(g.hRefresh, cRefresh, tx[1], y4, tw[1], 30, tr("状態を更新"))
+		g.addTip(g.hSite, cSite, tx[2], y4, tw[2], 30, "") // 名前はサービスで変わるので、syncService が付ける
+	}
+	// 表示の言語の選択欄(言語の名前は訳さない)と、版の表示
+	g.hLang = g.control(g.hwnd, "COMBOBOX", "", wsTabStop|wsVScroll|cbsDropDownList, 0, m+440, y4+3, 90, 200, cLang)
+	for _, name := range langNames {
+		pSendMessage.Call(g.hLang, cbAddString, 0, uintptr(unsafe.Pointer(u16(name))))
+	}
+	g.syncLang()
+	g.control(g.hwnd, "STATIC", "v"+version, ssNoPrefix|0x0002, 0, m+536, y4+6, iw-536, 20, 0) // 右寄せ
 
 	out := &Out{w: &guiWriter{g: g}}
 	if f := openLog(cfg.logPath()); f != nil {

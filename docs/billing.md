@@ -31,7 +31,7 @@ If you keep spare instances, both providers charge you for each stopped instance
 | 1 instance | One machine cost $0.11 per month and another cost $1.60 per month. | $2.00 per month |
 | 2 instances | $1.71 per month for these 2 machines | $4.00 per month ($6.00 per month for 3 instances) |
 
-**Disk charges continue while the instance is stopped. To stop all charges, click Destroy (破棄).** If you have multiple instances, leave them all selected when you destroy them.
+**Disk charges continue while the instance is stopped. To stop all charges, click Destroy.** If you have multiple instances, leave them all selected when you destroy them.
 
 ### Maximum rates for new rentals
 
@@ -60,15 +60,15 @@ Rates vary by machine and over time. Check the following places for current rate
 
 | When | Where to look | What you see and an example |
 |---|---|---|
-| When renting an instance | Log pane | GPU charges and disk charges while stopped<br>`借ります: RTX 4090  $0.890/時  Secure Cloud  (停止中のディスク料金: 月 $2.00)`<br>(*Renting RTX 4090 at $0.890/hour on Secure Cloud (disk charges while stopped: $2.00/month)*) |
-| While analyzing | Below the status at the top of the window | The GPU model in use and its hourly rate (if available)<br>`経過 0:08 ・ RTX 4090 $0.890/時`<br>(*Elapsed time 0:08 · RTX 4090 $0.890/hour*) |
-| While stopped | Below the status at the top of the window | Monthly disk charges and balance<br>`RTX 4090 ・ ディスク料金 月 $2.00 ・ 残高 $9.72`<br>(*RTX 4090 · Disk charges $2.00/month · Balance $9.72*) |
+| When renting an instance | Log pane | GPU charges and disk charges while stopped<br>`Renting: RTX 4090  $0.890/h  Secure Cloud  (disk charges while stopped: $2.00/month)` |
+| While analyzing | Below the status at the top of the window | The GPU model in use and its hourly rate (if available)<br>`Elapsed time 0:08 · RTX 4090 $0.890/h` |
+| While stopped | Below the status at the top of the window | Monthly disk charges and balance<br>`RTX 4090 · Disk $2.00/month · Balance $9.72` |
 
 To calculate disk charges for a stopped RunPod instance, multiply the volume size in GB by $0.20 per GB per month.
 
 ### How long startup takes
 
-These estimates cover the time from when you click **Start** (起動) until LizzieYzy opens.
+These estimates cover the time from when you click **Start** until LizzieYzy opens.
 
 | Startup operation | vast.ai | RunPod |
 |---|---:|---:|
@@ -76,7 +76,7 @@ These estimates cover the time from when you click **Start** (起動) until Lizz
 | Successfully resume a stopped instance | Within 1 minute | About 10–20 seconds |
 | The provider rejects the resume request because no GPUs are available, and katago-gaas immediately destroys the instance and rents a replacement | Not measured on actual hardware | About 20–30 seconds, including destruction and rental of the replacement |
 
-When you rent a new instance on RunPod, the log pane displays `インスタンス … の起動を待っています(20 秒〜1分ほどかかります)` (*Waiting for instance … to start (about 20 seconds to 1 minute)*).
+When you rent a new instance on RunPod, the log pane displays `Waiting for instance … to start (takes about 20 seconds to 1 minute)`.
 
 When katago-gaas had to set up KataGo again on resume on RunPod, it took about 30 seconds to confirm startup.
 
@@ -149,7 +149,7 @@ katago-gaas may be unable to confirm that an instance has stopped or been destro
 | Item | vast.ai | RunPod |
 |---|---|---|
 | Watchdog testing | Startup, configured values, and automatic stops were verified. | Automatic stops were verified. |
-| Button for checking status | **vast.ai console** (vast.ai の管理画面) | **RunPod console** (RunPod の管理画面) |
+| Button for checking status (purple square with an outward-pointing arrow in the lower left) | **vast.ai console** | **RunPod console** |
 | Instance list | [vast.ai console](https://console.vast.ai/instances/) | [RunPod console](https://console.runpod.io/pods) |
 
 **If katago-gaas cannot confirm that an instance has stopped or been destroyed, charges may continue. Open the console for the provider you used and check the instance status.**
@@ -160,11 +160,11 @@ If you lose your connection immediately after sending a GPU rental request, your
 
 To prevent 2 instances from running at the same time, katago-gaas does not rent a new instance or resume a stopped instance on the same provider while it waits for confirmation.
 
-If you see `借りる要求の結果を確認できていません` (*Rental outcome not yet confirmed*), follow these steps to check the outcome.
+If you see `Rental outcome not yet confirmed`, follow these steps to check the outcome.
 
-1. Under **Provider** (サービス:), select the provider you used for the rental request.
-2. Wait a few minutes, then click **Refresh status** (状態を更新).
-3. Use the wait time shown in the log pane as a guide, then click **Stop** (停止) again.
+1. Under **Provider:**, select the provider you used for the rental request.
+2. Wait a few minutes, then click the teal circular arrow (**Refresh status**) in the lower left of the window.
+3. Use the wait time shown in the log pane as a guide, then click **Stop** again.
 4. Also check the instance list in that provider's console.
 
 **An instance may appear later even if the list is empty when you first check it.**
@@ -241,7 +241,7 @@ When a resume succeeded on vast.ai, most of the time was spent waiting for vast.
 
 **RunPod (December 27, 2026)**
 
-These measurements were taken on Secure Cloud with spare instances enabled in 3.2.0. They cover the time from running the `start` command until `準備完了` (*Ready*) appeared.
+These measurements were taken on Secure Cloud with spare instances enabled in 3.2.0. They cover the time from running the `start` command until `Ready` appeared.
 
 | Operation in 3.2.0 | Time taken |
 |---|---:|
@@ -274,7 +274,7 @@ In 3.1.2, a new instance was ready in 34 seconds. Renting a replacement after a 
 
 **vast.ai (December 28, 2026)**
 
-These measurements cover the time from running the `start` command until `準備完了` (*Ready*) appeared.
+These measurements cover the time from running the `start` command until `Ready` appeared.
 
 | Spare instance setting | Operation | Time taken |
 |---|---|---:|

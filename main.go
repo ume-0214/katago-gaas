@@ -13,10 +13,10 @@ import (
 	"time"
 )
 
-const version = "3.3.0"
+const version = "3.4.0"
 
 func usage(w io.Writer) {
-	fmt.Fprint(w, `使い方: katago-gaas [コマンド]
+	fmt.Fprint(w, tr(`使い方: katago-gaas [コマンド]
 
   (コマンドなし)  操作用のウィンドウを開く(Windows)
   session   GPU を用意して LizzieYzy を起動し、閉じたら GPU を停止する
@@ -27,7 +27,7 @@ func usage(w io.Writer) {
   version   バージョンを表示する
 
 使うサービス(vast.ai / RunPod)は、ウィンドウで選ぶか、設定ファイルの SERVICE で指定する。
-`)
+`))
 }
 
 func main() {
@@ -41,11 +41,12 @@ func main() {
 var spawnDetachedFn = spawnDetached
 
 func run(args []string, getenv func(string) string, stdout io.Writer) int {
+	initLangFor(getenv)
 	if len(args) == 0 {
 		usage(stdout)
 		return 2
 	}
-	name := args[0]
+	name := strings.ToLower(args[0]) // 案内の文に出るボタンの名前(Stop など)のまま打っても通るようにする
 	afterClose := false
 	var only []string // destroy で、破棄するインスタンスを ID で指定したとき
 	for _, x := range args[1:] {

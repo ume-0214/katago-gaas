@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 )
@@ -176,13 +175,13 @@ type offerExplainer interface {
 
 var (
 	// errBadKey は「API キーが受け付けられなかった」ことを表す。
-	errBadKey = errors.New("API キーが受け付けられませんでした")
+	errBadKey error = msgErr("API キーが受け付けられませんでした")
 	// errKeyScope は「API キーは有効だが、必要な権限が付いていない」ことを表す。
-	errKeyScope = errors.New("API キーに必要な権限がありません")
+	errKeyScope error = msgErr("API キーに必要な権限がありません")
 	// errStartRefused は「起動の要求がはっきり断られた」ことを表す(GPU が他の利用者に使われているなど)。
-	errStartRefused = errors.New("起動の要求が断られました")
+	errStartRefused error = msgErr("起動の要求が断られました")
 	// errNoFunds は「残高が足りないので断られた」ことを表す。
-	errNoFunds = errors.New("残高が足りません")
+	errNoFunds error = msgErr("残高が足りません")
 )
 
 // newProvider は、選んでいるサービスの API の呼び出しを作る。

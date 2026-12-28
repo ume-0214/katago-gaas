@@ -16,6 +16,9 @@ const closeKills = false
 
 func termSignals() []os.Signal { return []os.Signal{syscall.SIGTERM, syscall.SIGHUP} }
 
+// osLang: Windows 以外(テスト用)では、いつも日本語にする。
+func osLang() langID { return langJA }
+
 // ignorePipe: 出力先が閉じていても止まらないようにする。
 func ignorePipe() { signal.Ignore(syscall.SIGPIPE) }
 
@@ -68,6 +71,7 @@ func hookConsoleSignals(c chan<- os.Signal, handleInterrupt bool) {}
 
 // runGUI は Windows 専用。
 func runGUI(getenv func(string) string) int {
+	initLangFor(getenv)
 	usage(os.Stderr)
 	return 2
 }

@@ -7,7 +7,7 @@ import (
 	"unsafe"
 )
 
-// 「起動」「停止」「破棄」のボタンの絵柄と、マウスを載せたときに出す名前。
+// 上の段の「起動」「停止」「破棄」と、下の段の「初期設定」「状態を更新」「管理画面」のボタンの絵柄と、マウスを載せたときに出す名前。
 // 絵柄は、Windows に入っている絵柄用の文字(Segoe Fluent Icons。無ければ Segoe MDL2 Assets)から作る。
 // 絵柄を付けたボタンには文字を表示しない(ボタンの名前は、読み上げなどのために部品の文字として残す)。
 // どちらの文字も無い環境では絵柄を付けず、文字だけのボタンのままにする。
@@ -56,12 +56,17 @@ const (
 	glyphStopLine = 0xE71A // 線の四角(塗りつぶした四角が無いとき)
 	glyphDelete   = 0xE74D // ごみ箱
 	glyphSetup    = 0xE713 // 歯車
+	glyphRefresh  = 0xE72C // 回る矢印
+	glyphOpenNew  = 0xE8A7 // 外へ向かう矢印の付いた四角(ブラウザーで開くページ)
+	glyphGlobe    = 0xE774 // 地球(上の絵柄が無いとき)
 
 	// 絵柄の色(0xRRGGBB)
 	colorStart    = 0x107C10 // 緑
 	colorStop     = 0xC42B1C // 赤
 	colorDestroy  = 0x3B3B3B // 濃い灰色
 	colorSetup    = 0x005FB8 // 青
+	colorRefresh  = 0x038387 // 青緑
+	colorSite     = 0x744DA9 // 紫
 	colorDisabled = 0xA6A6A6 // 押せないとき
 )
 
@@ -90,10 +95,39 @@ type buttonImageList struct {
 }
 
 // glyphIcon は、絵柄用の文字 1 つを、指定の色・大きさ(ピクセル)のアイコンにする。作れなければ 0 を返す。
-func glyphIcon(face string, glyph rune, size int, color uint32) uintptr {
+// bold は線を太らせる量(1/glyphScale ピクセル単位)。絵柄用の文字には太字が無いので、
+// 大きく描いたものをずらして重ね、縮めて作る(縮めることで、太らせた縁も滑らかになる)。
+func glyphIcon(face string, glyph rune, size int, color uint32, bold int) uintptr {
+	scale := 1
+	if bold > 0 {
+		scale = glyphScale
+	}
+	alpha := glyphAlpha(face, glyph, size*scale, bold)
+	if alpha == nil {
+		return 0
+	}
+	if scale > 1 {
+		alpha = shrinkAlpha(alpha, size, scale)
+	}
+	return alphaIcon(alpha, size, color)
+}
+
+// glyphScale は、線を太らせるときに描く倍率。
+const glyphScale = 4
+
+// 下の段の絵柄を太らせる量(絵柄が 16 ピクセルのときの値。1/glyphScale ピクセル単位)。
+// 歯車は細かいので、太らせすぎると歯がつぶれる。
+const (
+	boldLine  = 3
+	boldSetup = 2
+)
+
+// glyphAlpha は、絵柄用の文字 1 つを size ピクセル四方に描き、点ごとの濃さ(0〜255)を返す。描けなければ nil。
+// bold が 1 以上なら、右と下へ bold ピクセルまでずらして重ね描きする(全体は半分だけ左上へ戻す)。
+func glyphAlpha(face string, glyph rune, size, bold int) []byte {
 	hdc, _, _ := pCreateCompatibleDC.Call(0)
 	if hdc == 0 {
-		return 0
+		return nil
 	}
 	defer pDeleteDC.Call(hdc)
 
@@ -102,7 +136,7 @@ func glyphIcon(face string, glyph rune, size int, color uint32) uintptr {
 	var bits unsafe.Pointer
 	dib, _, _ := pCreateDIBSection.Call(hdc, uintptr(unsafe.Pointer(&bi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
 	if dib == 0 || bits == nil {
-		return 0
+		return nil
 	}
 	defer pDeleteObject.Call(dib)
 
@@ -110,7 +144,7 @@ func glyphIcon(face string, glyph rune, size int, color uint32) uintptr {
 	copy(lf.faceName[:len(lf.faceName)-1], syscall.StringToUTF16(face))
 	font, _, _ := pCreateFontIndirect.Call(uintptr(unsafe.Pointer(&lf)))
 	if font == 0 {
-		return 0
+		return nil
 	}
 	defer pDeleteObject.Call(font)
 
@@ -130,28 +164,74 @@ func glyphIcon(face string, glyph rune, size int, color uint32) uintptr {
 	if ok {
 		pSetBkMode.Call(hdc, 1)             // 背景は塗らない
 		pSetTextColor.Call(hdc, 0x00FFFFFF) // 黒地に白で描き、明るさを濃さとして使う
-		rc := winRect{0, 0, int32(size), int32(size)}
-		pDrawText.Call(hdc, uintptr(unsafe.Pointer(&text[0])), uintptr(len(text)-1), uintptr(unsafe.Pointer(&rc)), 0x0001|0x0004|0x0020|0x0100|0x0800) // 中央・1行・切り取らない・& を解釈しない
+		off := int32(bold / 2)
+		for dy := int32(0); dy <= int32(bold); dy++ {
+			for dx := int32(0); dx <= int32(bold); dx++ {
+				rc := winRect{dx - off, dy - off, int32(size) + dx - off, int32(size) + dy - off}
+				pDrawText.Call(hdc, uintptr(unsafe.Pointer(&text[0])), uintptr(len(text)-1), uintptr(unsafe.Pointer(&rc)), 0x0001|0x0004|0x0020|0x0100|0x0800) // 中央・1行・切り取らない・& を解釈しない
+			}
+		}
 		pGdiFlush.Call()
 	}
 	pSelectObject.Call(hdc, oldFont)
 	pSelectObject.Call(hdc, oldBmp)
 	if !ok {
+		return nil
+	}
+	px := unsafe.Slice((*byte)(bits), size*size*4)
+	alpha := make([]byte, size*size)
+	for i := range alpha {
+		a := px[i*4]
+		if px[i*4+1] > a {
+			a = px[i*4+1]
+		}
+		if px[i*4+2] > a {
+			a = px[i*4+2]
+		}
+		alpha[i] = a
+	}
+	return alpha
+}
+
+// shrinkAlpha は、size*scale 四方の濃さを、scale 四方ごとの平均で size 四方に縮める。
+func shrinkAlpha(src []byte, size, scale int) []byte {
+	dst := make([]byte, size*size)
+	big := size * scale
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			sum := 0
+			for sy := 0; sy < scale; sy++ {
+				row := (y*scale + sy) * big
+				for sx := 0; sx < scale; sx++ {
+					sum += int(src[row+x*scale+sx])
+				}
+			}
+			dst[y*size+x] = byte(sum / (scale * scale))
+		}
+	}
+	return dst
+}
+
+// alphaIcon は、点ごとの濃さを不透明度に、色を指定の色にしたアイコンを作る。何も描かれていなければ 0 を返す。
+func alphaIcon(alpha []byte, size int, color uint32) uintptr {
+	hdc, _, _ := pCreateCompatibleDC.Call(0)
+	if hdc == 0 {
 		return 0
 	}
-
-	// 明るさを不透明度に、色を指定の色に置き換える(並びは 青・緑・赤・不透明度)。
+	defer pDeleteDC.Call(hdc)
+	bi := bitmapInfoHeader{width: int32(size), height: -int32(size), planes: 1, bitCount: 32}
+	bi.size = 40
+	var bits unsafe.Pointer
+	dib, _, _ := pCreateDIBSection.Call(hdc, uintptr(unsafe.Pointer(&bi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if dib == 0 || bits == nil {
+		return 0
+	}
+	defer pDeleteObject.Call(dib)
+	// 並びは 青・緑・赤・不透明度。
 	px := unsafe.Slice((*byte)(bits), size*size*4)
 	drawn := false
-	for i := 0; i < len(px); i += 4 {
-		a := px[i]
-		if px[i+1] > a {
-			a = px[i+1]
-		}
-		if px[i+2] > a {
-			a = px[i+2]
-		}
-		px[i], px[i+1], px[i+2], px[i+3] = byte(color), byte(color>>8), byte(color>>16), a
+	for i, a := range alpha {
+		px[i*4], px[i*4+1], px[i*4+2], px[i*4+3] = byte(color), byte(color>>8), byte(color>>16), a
 		drawn = drawn || a != 0
 	}
 	if !drawn {
@@ -171,13 +251,18 @@ func glyphIcon(face string, glyph rune, size int, color uint32) uintptr {
 // 押せないときだけ灰色にする。glyphs は使いたい順に並べた絵柄で、Windows に入っている最初のものを使う。
 // 作れなければ 0 を返す。
 func glyphImageList(size int, color uint32, glyphs ...rune) uintptr {
+	return glyphImageListBold(size, color, 0, glyphs...)
+}
+
+// glyphImageListBold は、線を太らせた絵柄で glyphImageList と同じものを作る(bold は 1/glyphScale ピクセル単位)。
+func glyphImageListBold(size int, color uint32, bold int, glyphs ...rune) uintptr {
 	for _, try := range glyphTries(glyphs) {
 		face, glyph := try.face, try.glyph
-		normal := glyphIcon(face, glyph, size, color)
+		normal := glyphIcon(face, glyph, size, color, bold)
 		if normal == 0 {
 			continue
 		}
-		disabled := glyphIcon(face, glyph, size, colorDisabled)
+		disabled := glyphIcon(face, glyph, size, colorDisabled, bold)
 		var himl uintptr
 		if disabled != 0 {
 			himl, _, _ = pImageListCreate.Call(uintptr(size), uintptr(size), ilcColor32, 6, 0)

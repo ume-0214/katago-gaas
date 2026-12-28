@@ -23,7 +23,7 @@ Make sure you have the following on your PC.
 | What you need | Description |
 |---|---|
 | LizzieYzy | LizzieYzy is not bundled with katago-gaas. Download the `windows64.with.java` version, which includes Java, from the [LizzieYzy releases page](https://github.com/yzyray/lizzieyzy/releases) and extract it. The version used for testing was 2.5.3. |
-| **OpenSSH Client** (OpenSSH クライアント) | This is a built-in Windows 11 feature. katago-gaas uses it to connect to the rented machine. |
+| **OpenSSH Client** | This is a built-in Windows 11 feature. katago-gaas uses it to connect to the rented machine. |
 
 SSH lets you communicate with a remote computer over an encrypted connection. katago-gaas configures the connection settings for you.
 
@@ -32,7 +32,7 @@ SSH lets you communicate with a remote computer over an encrypted connection. ka
 - `C:\Windows\System32\OpenSSH\ssh.exe`
 - `C:\Windows\System32\OpenSSH\ssh-keygen.exe`
 
-If these files are missing, add **OpenSSH Client** under **Optional features** (オプション機能) in Windows.
+If these files are missing, add **OpenSSH Client** under **Optional features** in Windows.
 
 You do not need to install KataGo on your PC. You also do not need WSL or provider-specific commands.
 
@@ -51,13 +51,11 @@ The distributed executable has no code signature to verify the publisher.
 | Windows feature | What happens when you run the downloaded executable |
 |---|---|
 | SmartScreen | It may display a warning. |
-| **Smart App Control** (スマート アプリ コントロール) in Windows 11 | If enabled on your PC, it may block the executable from running. |
+| **Smart App Control** in Windows 11 | If enabled on your PC, it may block the executable from running. |
 
 The following message appeared on the PC used for functional testing.
 
-> 組織の Device Guard ポリシーによってブロックされました
->
-> *Blocked by your organization's Device Guard policy*
+> Blocked by your organization's Device Guard policy
 
 Once you turn off **Smart App Control**, you may need to reset or reinstall Windows to turn it back on.
 
@@ -68,12 +66,12 @@ You can also review the source code and build the executable yourself. For instr
 ## Initial setup
 
 1. If LizzieYzy is open, close it first.
-2. In katago-gaas, select **vast.ai** or **RunPod** from **Provider** (サービス:). The default is **vast.ai**.
-3. Click the blue gear button, **Run initial setup** (初期設定をする), in the upper right or **Initial setup** (初期設定) at the bottom.
+2. In katago-gaas, select **vast.ai** or **RunPod** from the **Provider:** drop-down list. The default is **vast.ai**.
+3. Click the blue gear button (**Run initial setup**) in the upper right or the blue gear button (**Initial setup**) in the lower left.
 
 This starts the following 3 setup steps.
 
-**If you use both providers, you must enter an API key for each.** After you finish initial setup for one provider, select the other provider from **Provider** and run initial setup again.
+**If you use both providers, you must enter an API key for each.** After you finish initial setup for one provider, select the other provider from **Provider:** and run initial setup again.
 
 ### Step 1 - Enter your API key
 
@@ -81,7 +79,7 @@ An API key is a string of characters that lets katago-gaas rent and stop GPUs us
 
 ![Window for entering a RunPod API key](images/screenshot-apikey.png)
 
-1. Click **Open API keys page** (キーのページを開く).
+1. Click **Open API keys page**.
 2. Create an API key on the page that opens in your browser.
 3. Copy the key you created and paste it into the input field in katago-gaas.
 4. Click **OK**.
@@ -117,16 +115,16 @@ You can use the same SSH key pair for both providers.
 ### Step 3 - Add KataGo to LizzieYzy
 
 1. katago-gaas looks for the LizzieYzy folder.
-2. When you see `LizzieYzy が見つかりました。これを使いますか?` (*LizzieYzy was found. Use this folder?*), check the folder.
+2. When you see `LizzieYzy was found. Use this folder?`, check the folder.
 3. If katago-gaas cannot find the folder automatically, select the folder containing a file whose name starts with `lizzie-yzy` and ends with `.jar`.
-4. Select **Yes** (はい) in the confirmation dialog to add the **KataGo (katago-gaas)** engine.
+4. Select **Yes** in the confirmation dialog to add the **KataGo (katago-gaas)** engine.
 
 An engine is a program that LizzieYzy calls to analyze a position.
 
-- If you have already added other engines, you can choose whether to use **KataGo (katago-gaas)** at startup. If you select **No** (いいえ), select the engine from the engine list in LizzieYzy when you want to analyze a game.
+- If you have already added other engines, you can choose whether to use **KataGo (katago-gaas)** at startup. If you select **No**, select the engine from the engine list in LizzieYzy when you want to analyze a game.
 - When adding the engine, katago-gaas modifies the LizzieYzy configuration file `config.txt`. If the file already exists, katago-gaas saves a one-time backup of its original contents as `config.txt.katago-gaas.bak`.
 - Both providers use the same engine. You do not need to add it again each time you switch providers.
 
-If you already added the engine under its previous name, **KataGo (vast.ai)**, the name changes to **KataGo (katago-gaas)** the next time you click **Start** (起動). The engine command and the default engine selection remain unchanged.
+If you already added the engine under its previous name, **KataGo (vast.ai)**, the name changes to **KataGo (katago-gaas)** the next time you click **Start**. The engine command and the default engine selection remain unchanged.
 
-When initial setup is complete, the gear button changes to a right-pointing triangle, **Start**. Initial setup alone does not rent a GPU.
+When initial setup is complete, the gear button in the upper right changes to a right-pointing triangle, **Start**. Initial setup alone does not rent a GPU.

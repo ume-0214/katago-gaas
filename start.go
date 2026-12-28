@@ -93,7 +93,7 @@ func packBoot(script string) (string, error) {
 func bootPayload(cfg *Config) (string, error) {
 	full := renderOnstart(cfg)
 	if rePlaceholder.MatchString(full) {
-		return "", errors.New("置き換えていない目印が残っています")
+		return "", errors.New(tr("置き換えていない目印が残っています"))
 	}
 	if !cfg.svc().PackBoot {
 		return full, nil
@@ -108,7 +108,7 @@ func bootPayload(cfg *Config) (string, error) {
 	if plain := renderWatchdog(cfg); utf8.RuneCountInString(plain) <= bootLimit {
 		return plain, nil
 	}
-	return "", errors.New("起動時のスクリプトが長すぎます")
+	return "", errors.New(tr("起動時のスクリプトが長すぎます"))
 }
 
 // rePlaceholder は置き換え残しの目印("@NAME@" の形)。
@@ -342,7 +342,7 @@ func (s *starter) run() int {
 			switch {
 			case cur.stopped():
 				// 停止中 → 再開する
-				s.say("停止中のインスタンス %s を再開します(%sかかります)", id, svc.ResumeHint)
+				s.say("停止中のインスタンス %s を再開します(%sかかります)", id, tr(svc.ResumeHint))
 				if s.cancelled() {
 					return s.cancelRC()
 				}
@@ -452,7 +452,7 @@ func (s *starter) rentNew() (rc int, noGPU bool) {
 		if ex, ok := s.api.(offerExplainer); ok && ex.whyNoOffers() != "" {
 			s.say("%s", ex.whyNoOffers())
 		}
-		s.say("条件に合う GPU が見つかりませんでした。%s", svc.NoOfferHint)
+		s.say("条件に合う GPU が見つかりませんでした。%s", tr(svc.NoOfferHint))
 		return 1, true
 	}
 	onstart, err := bootPayload(cfg)
@@ -536,7 +536,7 @@ func (s *starter) rentNew() (rc int, noGPU bool) {
 		} else {
 			_ = os.WriteFile(cfg.KnownHosts, nil, 0o600) // 新しいインスタンスなので、ホスト鍵の記録を作り直す
 		}
-		s.say("インスタンス %s の起動を待っています(%sかかります)", s.ownID, svc.BootHint)
+		s.say("インスタンス %s の起動を待っています(%sかかります)", s.ownID, tr(svc.BootHint))
 		if s.prepare(s.ownID, cfg.BootTimeoutSec, true) && !s.cancelled() {
 			s.ready = true
 			s.rented = o.GPUName
@@ -805,7 +805,7 @@ func (s *starter) resumeSpare(c Instance) int {
 	if gpu == "" {
 		gpu = "GPU"
 	}
-	s.say("停止中のインスタンス %s(%s)を再開します(%sかかります)", id, gpu, svc.ResumeHint)
+	s.say("停止中のインスタンス %s(%s)を再開します(%sかかります)", id, gpu, tr(svc.ResumeHint))
 	if s.cancelled() {
 		return abort(s.cancelRC())
 	}
@@ -855,7 +855,7 @@ func (s *starter) resumeSpare(c Instance) int {
 		s.ready = true
 		price := ""
 		if c.DphTotal > 0 {
-			price = fmt.Sprintf("  $%.3f/時", c.DphTotal)
+			price = trf("  $%.3f/時", c.DphTotal)
 		}
 		s.say("準備完了(再開): %s%s  (インスタンス %s)", gpu, price, id)
 		if !cfg.matchesGPU(c.GPUName) {
@@ -994,7 +994,7 @@ func (s *starter) waitRunning(id string, limit time.Duration) (host string, port
 	begin := time.Now()
 	step := s.cfg.wait(30 * time.Second)
 	shown := 0
-	last := "状態を取得できませんでした"
+	last := tr("状態を取得できませんでした")
 	// 時間切れのときは、原因を調べられるよう最後に見た状態を残す。
 	timedOut := func() (string, int, bool) {
 		s.say("  最後に見た状態: %s", last)
@@ -1016,9 +1016,9 @@ func (s *starter) waitRunning(id string, limit time.Duration) (host string, port
 		switch {
 		case err != nil:
 		case inst == nil:
-			last = "インスタンスが見つかりません"
+			last = tr("インスタンスが見つかりません")
 		default:
-			last = fmt.Sprintf("%s / 指示 %s / %s", inst.actual(), inst.intended(), truncate(strings.TrimSpace(inst.StatusMsg), 160))
+			last = trf("%s / 指示 %s / %s", inst.actual(), inst.intended(), truncate(strings.TrimSpace(inst.StatusMsg), 160))
 		}
 		if time.Since(begin) >= limit {
 			return timedOut()
@@ -1060,11 +1060,12 @@ func (s *starter) writeSSHConf(id, host string, port int) error {
 	alias := ""
 	if cfg.svc().HostKeyAlias || s.spare {
 		if !reAliasID.MatchString(id) {
-			return fmt.Errorf("インスタンスの ID が正しくありません: %s", id)
+			return errf("インスタンスの ID が正しくありません: %s", id)
 		}
 		alias = "  HostKeyAlias katago-gaas-" + id + "\n"
 	}
-	text := fmt.Sprintf(`# katago-gaas が毎回書き換える。手で編集しない。
+	// 訳すのは先頭の注記だけにする(設定の行を訳し損ねないため)。
+	text := fmt.Sprintf(`# %s
 Host katago-gaas
   HostName %s
   Port %d
@@ -1077,7 +1078,7 @@ Host katago-gaas
 %s  ServerAliveInterval 30
   ServerAliveCountMax 4
   LogLevel ERROR
-`, host, port, sshPathArg(cfg.KeyFile), sshPathArg(cfg.KnownHosts), alias)
+`, tr("katago-gaas が毎回書き換える。手で編集しない。"), host, port, sshPathArg(cfg.KeyFile), sshPathArg(cfg.KnownHosts), alias)
 	tmp := cfg.SSHConf + ".tmp"
 	if err := os.WriteFile(tmp, []byte(text), 0o600); err != nil {
 		return err

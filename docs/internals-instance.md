@@ -1,6 +1,6 @@
 # KataGo setup and the watchdog
 
-This page describes how a rented instance sets up KataGo and how the watchdog automatically stops an idle instance.
+The rented instance sets up KataGo and runs a watchdog that automatically stops the instance when it is idle.
 
 ## How the instance sets up KataGo
 

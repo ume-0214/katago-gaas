@@ -33,7 +33,7 @@ func (o *Out) write(line string) {
 
 // Say は "[katago-gaas] ..." の形で1行表示する。
 func (o *Out) Say(format string, args ...any) {
-	o.write("[katago-gaas] " + fmt.Sprintf(format, args...))
+	o.write("[katago-gaas] " + trf(format, args...))
 }
 
 // Blank は空行を表示する(ログには残さない)。

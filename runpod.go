@@ -145,7 +145,7 @@ func serverTime(h http.Header) time.Time {
 func rpSummary(st int, data []byte) string {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(data, &m) != nil || m == nil {
-		return fmt.Sprintf("HTTP %d (本文 %d バイト、JSON として読めません)", st, len(data))
+		return trf("HTTP %d (本文 %d バイト、JSON として読めません)", st, len(data))
 	}
 	out := fmt.Sprintf("HTTP %d", st)
 	for _, k := range []string{"title", "detail", "code", "id", "status"} {
@@ -167,7 +167,7 @@ func (r *RunPod) ListInstances(ctx context.Context, timeout time.Duration) ([]In
 			return nil, err
 		}
 		if st != http.StatusOK {
-			return nil, fmt.Errorf("一覧の取得に失敗しました (HTTP %d)", st)
+			return nil, errf("一覧の取得に失敗しました (HTTP %d)", st)
 		}
 		var res struct {
 			Pods       *[]rpPod `json:"pods"`
@@ -177,10 +177,10 @@ func (r *RunPod) ListInstances(ctx context.Context, timeout time.Duration) ([]In
 			} `json:"pagination"`
 		}
 		if err := json.Unmarshal(data, &res); err != nil {
-			return nil, fmt.Errorf("一覧の応答を読めません: %w", err)
+			return nil, errf("一覧の応答を読めません: %w", err)
 		}
 		if res.Pods == nil {
-			return nil, errors.New("一覧の応答が想定と違います")
+			return nil, errors.New(tr("一覧の応答が想定と違います"))
 		}
 		now := serverTime(hdr)
 		for n := range *res.Pods {
@@ -193,13 +193,13 @@ func (r *RunPod) ListInstances(ctx context.Context, timeout time.Duration) ([]In
 		}
 		q.Set("cursor", *res.Pagination.NextCursor)
 	}
-	return nil, errors.New("一覧のページが多すぎます")
+	return nil, errors.New(tr("一覧のページが多すぎます"))
 }
 
 // ShowInstance は1台の状態を返す。存在しなければ (nil, nil)。
 func (r *RunPod) ShowInstance(ctx context.Context, timeout time.Duration, id string) (*Instance, error) {
 	if !rePodID.MatchString(id) {
-		return nil, fmt.Errorf("インスタンスの ID が正しくありません: %s", id)
+		return nil, errf("インスタンスの ID が正しくありません: %s", id)
 	}
 	st, data, hdr, err := r.call(ctx, timeout, http.MethodGet, "/v2/pods/"+id, nil, nil)
 	if err != nil {
@@ -209,14 +209,14 @@ func (r *RunPod) ShowInstance(ctx context.Context, timeout time.Duration, id str
 		return nil, nil
 	}
 	if st != http.StatusOK {
-		return nil, fmt.Errorf("状態の取得に失敗しました (HTTP %d)", st)
+		return nil, errf("状態の取得に失敗しました (HTTP %d)", st)
 	}
 	var p rpPod
 	if err := json.Unmarshal(data, &p); err != nil {
-		return nil, fmt.Errorf("状態の応答を読めません: %w", err)
+		return nil, errf("状態の応答を読めません: %w", err)
 	}
 	if p.ID == "" {
-		return nil, errors.New("状態の応答が想定と違います")
+		return nil, errors.New(tr("状態の応答が想定と違います"))
 	}
 	inst, ok := p.instance(serverTime(hdr))
 	if !ok {
@@ -230,7 +230,7 @@ func (r *RunPod) ShowInstance(ctx context.Context, timeout time.Duration, id str
 // HTTP 402 のとき(残高が足りないとき)は errNoFunds を含むエラーを返す。
 func (r *RunPod) SetState(ctx context.Context, timeout time.Duration, id, state string) error {
 	if !rePodID.MatchString(id) {
-		return fmt.Errorf("インスタンスの ID が正しくありません: %s", id)
+		return errf("インスタンスの ID が正しくありません: %s", id)
 	}
 	action := ""
 	switch state {
@@ -239,7 +239,7 @@ func (r *RunPod) SetState(ctx context.Context, timeout time.Duration, id, state 
 	case "running":
 		action = "start"
 	default:
-		return fmt.Errorf("想定していない状態です: %s", state)
+		return errf("想定していない状態です: %s", state)
 	}
 	st, data, _, err := r.call(ctx, timeout, http.MethodPost, "/v2/pods/"+id+"/action", nil, map[string]string{"action": action})
 	// 断られた理由は状態コードで分かるので、本文を読み切れなかったとき(err != nil)でも先に見分ける。
@@ -261,7 +261,7 @@ func (r *RunPod) SetState(ctx context.Context, timeout time.Duration, id, state 
 // Destroy は破棄を要求する。
 func (r *RunPod) Destroy(ctx context.Context, timeout time.Duration, id string) error {
 	if !rePodID.MatchString(id) {
-		return fmt.Errorf("インスタンスの ID が正しくありません: %s", id)
+		return errf("インスタンスの ID が正しくありません: %s", id)
 	}
 	st, data, _, err := r.call(ctx, timeout, http.MethodDelete, "/v2/pods/"+id, nil, nil)
 	if err != nil {
@@ -283,7 +283,7 @@ func (r *RunPod) SearchOffers(ctx context.Context, timeout time.Duration) ([]Off
 		return nil, err
 	}
 	if st != http.StatusOK {
-		return nil, fmt.Errorf("検索に失敗しました (HTTP %d)", st)
+		return nil, errf("検索に失敗しました (HTTP %d)", st)
 	}
 	var res struct {
 		GPUs *[]struct {
@@ -297,14 +297,14 @@ func (r *RunPod) SearchOffers(ctx context.Context, timeout time.Duration) ([]Off
 		} `json:"gpus"`
 	}
 	if err := json.Unmarshal(data, &res); err != nil {
-		return nil, fmt.Errorf("検索の応答を読めません: %w", err)
+		return nil, errf("検索の応答を読めません: %w", err)
 	}
 	if res.GPUs == nil {
-		return nil, errors.New("検索の応答が想定と違います")
+		return nil, errors.New(tr("検索の応答が想定と違います"))
 	}
 	var max float64
 	if _, err := fmt.Sscanf(c.MaxPrice, "%g", &max); err != nil {
-		return nil, fmt.Errorf("料金の上限を読めません: %s", c.MaxPrice)
+		return nil, errf("料金の上限を読めません: %s", c.MaxPrice)
 	}
 	var offers []Offer
 	var why []string
@@ -317,18 +317,18 @@ func (r *RunPod) SearchOffers(ctx context.Context, timeout time.Duration) ([]Off
 		case !rePodGPU.MatchString(g.ID):
 			// 想定していない形の ID は、借りる要求に入れない
 		case !g.Secure || g.Price.Secure <= 0:
-			why = append(why, name+" は RunPod の Secure Cloud では提供されていません")
+			why = append(why, trf("%s は RunPod の Secure Cloud では提供されていません", name))
 		case strings.EqualFold(g.Availability, "NONE"):
-			why = append(why, name+" は、いま RunPod の Secure Cloud に空きがありません")
+			why = append(why, trf("%s は、いま RunPod の Secure Cloud に空きがありません", name))
 		case g.Price.Secure > max+1e-9:
-			why = append(why, fmt.Sprintf("%s の料金 $%.2f/時 が、上限 $%s/時 を超えています", name, g.Price.Secure, c.MaxPrice))
+			why = append(why, trf("%s の料金 $%.2f/時 が、上限 $%s/時 を超えています", name, g.Price.Secure, c.MaxPrice))
 		default:
 			offers = append(offers, Offer{ID: g.ID, GPUName: name, DphTotal: g.Price.Secure, Geolocation: "Secure Cloud", StorageCost: rpStoppedVolumePrice})
 		}
 	}
 	sort.SliceStable(offers, func(i, j int) bool { return offers[i].DphTotal < offers[j].DphTotal })
 	if len(offers) == 0 {
-		r.setNoOffers(strings.Join(why, "。"))
+		r.setNoOffers(strings.Join(why, tr("。")))
 	}
 	return offers, nil
 }
@@ -357,7 +357,7 @@ func (r *RunPod) whyNoOffers() string {
 func (r *RunPod) Create(ctx context.Context, timeout time.Duration, offerID, boot string) (verdict, id, raw string) {
 	c := r.cfg
 	if !rePodGPU.MatchString(offerID) {
-		return createRefused, "", "GPU の種類の ID が正しくありません: " + offerID
+		return createRefused, "", trf("GPU の種類の ID が正しくありません: %s", offerID)
 	}
 	pub, err := readPublicKey(c.KeyFile + ".pub")
 	if err != nil {
@@ -409,7 +409,7 @@ func rpBalance(st int, data []byte) (float64, error) {
 		Balance *float64 `json:"balanceAmount"`
 	}
 	if err := json.Unmarshal(data, &res); err != nil || res.Balance == nil {
-		return 0, errors.New("残高の応答を読めません")
+		return 0, errors.New(tr("残高の応答を読めません"))
 	}
 	return *res.Balance, nil
 }

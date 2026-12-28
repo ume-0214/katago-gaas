@@ -3,6 +3,7 @@
 katago-gaas は、Windows の PC から、GPU as a Service（時間貸しの GPU）の GPU で囲碁 AI の KataGo を動かし、LizzieYzy 経由で利用するためのツールです。
 対応しているサービスは vast.ai と RunPod で、使うサービスをウィンドウで選べます。
 LizzieYzy を閉じると、GPU を自動で停止します。
+ウィンドウとコマンドのメッセージは、日本語か英語で表示できます。
 
 ![RunPod の RTX 4090 で解析中の katago-gaas のウィンドウ](images/screenshot-main.png)
 

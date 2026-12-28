@@ -1,6 +1,6 @@
 # How katago-gaas confirms stop and destroy operations
 
-This page describes how your PC confirms that the GPU has stopped or the instance has been destroyed.
+Your PC checks whether the GPU has stopped or the instance has been destroyed.
 
 ## How katago-gaas determines whether an instance has stopped
 
@@ -25,13 +25,11 @@ katago-gaas treats RunPod's `TERMINATED` status as destroyed.
 2. If it cannot confirm that the instance has stopped, it tries to destroy it up to 6 times.
 3. Even if the destroy API returns success, katago-gaas checks that the target ID has disappeared from the instance list.
 
-Both **Stop** (停止) and `stop` follow this procedure one instance at a time, skipping instances that have already stopped.
+Both **Stop** and `stop` follow this procedure one instance at a time, skipping instances that have already stopped.
 
 At the end of an analysis session, if this procedure fails to confirm that all instances have stopped, katago-gaas retrieves the instance list again. It targets only instances that have not stopped for destruction. It keeps all instances confirmed as stopped, regardless of the spare instance setting or provider.
 
-> 停止を確認できなかったため、停止していないインスタンスがあれば破棄します。
->
-> *Could not confirm that all instances stopped. Destroying any instances that have not stopped.*
+> Could not confirm that all instances stopped. Destroying any instances that have not stopped.
 
 ## What happens when vast.ai rejects a resume request
 
@@ -39,9 +37,7 @@ The resume request remains queued even while the instance is stopped. When a GPU
 
 If katago-gaas cannot confirm that the instance has been destroyed, it exits with exit code 1 without trying to resume another spare instance or rent a replacement instance. During cleanup, `cleanup` skips the stop request and tries to destroy the instance again.
 
-> 再開を断られたインスタンス 12345678 は、後からひとりでに起動することがあるので破棄します
->
-> *Destroying instance 12345678 because its resume request was rejected and it may start automatically later.*
+> Destroying instance 12345678 because its resume request was rejected and it may start automatically later.
 
 ## Stop and destroy requests during startup
 

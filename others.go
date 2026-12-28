@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 )
 
@@ -25,7 +24,7 @@ func otherServiceNotes(ctx context.Context, defDir string, getenv func(string) s
 			return getenv(k)
 		}
 		unknown := func() {
-			notes = append(notes, fmt.Sprintf("注意: %s にインスタンスが残っていないかを確認できませんでした。%s でも GPU を借りている場合は、管理画面で確認してください: %s", svc.Name, svc.Name, svc.ConsoleURL))
+			notes = append(notes, trf("注意: %s にインスタンスが残っていないかを確認できませんでした。%s でも GPU を借りている場合は、管理画面で確認してください: %s", svc.Name, svc.Name, svc.ConsoleURL))
 		}
 		cfg, _, err := loadConfigMode(defDir, env, true)
 		if err != nil {
@@ -59,9 +58,9 @@ func otherServiceNotes(ctx context.Context, defDir string, getenv func(string) s
 		switch {
 		case len(mine) == 0:
 		case running > 0:
-			notes = append(notes, fmt.Sprintf("【注意】%s にも KataGo 用のインスタンスがあり、停止していません(GPU の課金が続いている可能性があります)。止めるには、サービスを %s に切り替えて「停止」か「破棄」を実行してください", svc.Name, svc.Name))
+			notes = append(notes, trf("【注意】%s にも KataGo 用のインスタンスがあり、停止していません(GPU の課金が続いている可能性があります)。止めるには、サービスを %s に切り替えて「停止」か「破棄」を実行してください", svc.Name, svc.Name))
 		default:
-			notes = append(notes, fmt.Sprintf("注意: %s にも KataGo 用のインスタンスが残っています(停止中。ディスク料金 月 $%s)。使わないときは、サービスを %s に切り替えて「破棄」を実行してください", svc.Name, formatMoney(disk), svc.Name))
+			notes = append(notes, trf("注意: %s にも KataGo 用のインスタンスが残っています(停止中。ディスク料金 月 $%s)。使わないときは、サービスを %s に切り替えて「破棄」を実行してください", svc.Name, formatMoney(disk), svc.Name))
 		}
 	}
 	return notes

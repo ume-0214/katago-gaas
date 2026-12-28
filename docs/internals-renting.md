@@ -1,6 +1,6 @@
 # How katago-gaas rents a GPU
 
-This page describes the search criteria for new GPU rentals and how katago-gaas handles rental requests.
+For new GPU rentals, katago-gaas searches for candidates and sends rental requests to the selected provider.
 
 ## Search criteria for new rentals
 
@@ -166,6 +166,6 @@ The record has a validity period of 10 minutes. While the record is valid and th
 - It neither rents a new GPU nor resumes a stopped instance. Even if you disable spare instances, it does not resume instances listed in `known`.
 - It does not assume that no charges apply if the list is empty or shows only instances that existed before the request.
 
-If you try to start an instance with spare instances enabled, katago-gaas displays `確認が取れるまで、起動する操作はできません。` (*You cannot start an instance until the rental outcome is confirmed.*).
+If you try to start an instance with spare instances enabled, katago-gaas displays `You cannot start an instance until the rental outcome is confirmed.`
 
 The record expires after 10 minutes. Expiration alone does not confirm that the provider is no longer charging you.

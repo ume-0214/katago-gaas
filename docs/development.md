@@ -40,6 +40,8 @@ This also requires Python 3 and the build tool `github.com/akavel/rsrc@v0.10.2`.
 | `main.go` | Command handling, logging, and interrupt handling |
 | `service.go` | Provider-specific defaults, endpoints, supported operations, and a common interface for API calls |
 | `config.go` | Configuration file handling, defaults, and reading and writing API keys |
+| `lang.go` | Display language selection and message translation |
+| `lang_en.go` | Table of Japanese messages and their English translations |
 | `api.go` | Communication with the vast.ai API and HTTP handling shared by both providers |
 | `runpod.go` | Communication with the RunPod REST API v2 and retrieval of status and SSH endpoints |
 | `ops.go` | Instance lists, confirmation of stop and destroy operations, locking, and records of requests with unconfirmed outcomes |
@@ -59,7 +61,18 @@ This also requires Python 3 and the build tool `github.com/akavel/rsrc@v0.10.2`.
 | `runpod_flow_test.go` | Tests for startup, resume, stop, destroy, settings, and other RunPod operations |
 | `spares_test.go` | Tests for startup with spare instances enabled, destruction by ID, and rental request records |
 | `spares_vast_test.go` | Tests for rejected resume requests and the use of spare instances on vast.ai |
+| `lang_test.go` | Tests for display language selection and the translation table |
+| `lang_flow_test.go` | Tests for operations with the display language set to English |
 | `build.sh` | Checks, tests, and the Windows executable build |
+
+### Add or change messages
+
+- Write messages in Japanese in the source code. To display a message in English, katago-gaas uses the Japanese text as the key to look up the translation in the `enText` table in `lang_en.go`.
+- katago-gaas automatically translates format strings passed to `say`, `Say`, or `bad` when it displays the message.
+- Pass all other Japanese text through `tr`, `trf`, `errf`, or `msgErr`.
+- When you add or change a message, update the corresponding translation in `lang_en.go`.
+- `lang_test.go` reports Japanese strings that bypass the translation functions, missing or extra entries in the translation table, and mismatched format specifiers such as `%s`.
+- `lang_flow_test.go` tests startup, stop, destroy, initial setup, and command execution with the display language set to English.
 
 ## What has been tested
 
@@ -94,7 +107,7 @@ Most operations that involve starting and closing LizzieYzy were tested with a p
 
 | LizzieYzy and KataGo | vast.ai | RunPod |
 |---|---|---|
-| Start LizzieYzy itself | Tested up to the point where **KataGo (vast.ai)** appeared in the engine list | Tested up to the point where clicking **Start** (起動) opened LizzieYzy |
+| Start LizzieYzy itself | Tested up to the point where **KataGo (vast.ai)** appeared in the engine list | Tested up to the point where clicking **Start** opened LizzieYzy |
 | Get a response from KataGo using the engine command added to LizzieYzy | Tested using a stand-in program that splits the command the same way LizzieYzy does | Tested by running the command directly |
 
 | Start, stop, and destroy | vast.ai | RunPod |
@@ -103,21 +116,21 @@ Most operations that involve starting and closing LizzieYzy were tested with a p
 | Resume a stopped instance | Tested | Tested |
 | Verify that the SSH host key fingerprint stays the same after resume | Untested | Tested |
 | Automatically destroy the instance and rent a replacement instance if the instance cannot resume | Tested when katago-gaas waits for startup before renting a replacement instance. Renting a replacement immediately after a rejected resume request is untested. | Tested |
-| Click **Stop** (停止) to stop the instance | Tested during analysis | Tested |
+| Click **Stop** to stop the instance | Tested during analysis | Tested |
 | Close the katago-gaas window during analysis and verify that the instance stops and katago-gaas exits automatically | Tested | Untested |
-| Click **Destroy** (破棄) to destroy the instance | Tested | Tested |
+| Click **Destroy** to destroy the instance | Tested | Tested |
 
 | Switching GPUs or providers | vast.ai | RunPod |
 |---|---|---|
 | Select the GPU to rent in the window | Tested | Tested |
-| Select **Yes** (はい) and **No** (いいえ) in the confirmation dialog for switching GPUs | Tested by switching between RTX 3090 / RTX 4090 / RTX 5090 | Untested |
-| Verify that the window displays **Specified in the configuration file** (設定ファイルの指定) when `GPU_NAMES` is set | Tested | Untested |
+| Select **Yes** and **No** in the confirmation dialog for switching GPUs | Tested by switching between RTX 3090 / RTX 4090 / RTX 5090 | Untested |
+| Verify that the window displays **Set in config file** when `GPU_NAMES` is set | Tested | Untested |
 | Switch providers in the window | Untested | Tested |
 | Verify that a warning appears if instances remain on the previous provider | Untested | Tested |
 
 | Using spare instances | vast.ai | RunPod |
 |---|---|---|
-| Save the **Use a spare instance with a different GPU if the selected instance cannot resume** (再開できないときは別の GPU の予備を使う) setting | Tested the checkbox display, saving the setting, and the 3 lines in the log pane | Tested |
+| Save the **Use a spare with another GPU if resume fails** setting | Tested the checkbox display, saving the setting, and the 3 lines in the log pane | Tested |
 | Display the status of multiple instances in the window | Untested | Tested |
 | Leave the RTX 4090 stopped and click **Start** to rent a new instance with an RTX 5090 | Untested | Tested (no confirmation dialog appeared for the switch) |
 | Display the GPU model and cost during analysis | Untested | Tested with an RTX 5090 and a stand-in for LizzieYzy |
@@ -131,7 +144,7 @@ In a separate test, vast.ai rejected resume requests twice. Another user started
 
 | Choosing which instances to destroy | vast.ai | RunPod |
 |---|---|---|
-| Destroy only the instances selected in the **Destroy instances** (インスタンスの破棄) window | Untested | Tested |
+| Destroy only the instances selected in the **Destroy instances** window | Untested | Tested |
 | Leave all instances selected and verify that katago-gaas destroys all of them | Untested | Tested |
 | Verify that a confirmation dialog with **Yes** and **No** appears when there is only 1 instance | Untested | Tested |
 | Specify IDs with `destroy` and destroy only the selected instances | Tested (katago-gaas destroyed only the RTX 4090 and kept the RTX 3090) | Tested |
@@ -160,6 +173,15 @@ The following operations work the same way on both providers, so they are listed
 - Prevent starting a second copy of katago-gaas
 - Use katago-gaas when the home folder path contains spaces and Japanese characters
 
+The following display language behavior was tested on actual hardware using RunPod and the Japanese edition of Windows 11.
+
+- If `UI_LANG` is unspecified, the window opens in Japanese.
+- Selecting **English** from the drop-down list switches the entire window to English and saves `UI_LANG=en` in the configuration file.
+- The next time the window opens, it uses the language saved in the configuration file.
+- The display stays in English through startup with a new rental, analysis, stop, and destruction.
+- The language drop-down list is disabled while an operation is in progress.
+- Command-line messages appear in English with `UI_LANG=en` and in Japanese when `UI_LANG` is unspecified.
+
 ### Behavior tested only with mock APIs
 
 The following behavior has not been tested on actual hardware.
@@ -180,6 +202,7 @@ The following behavior has not been tested on actual hardware.
 | RTX 3090 on RunPod | No RTX 3090 GPUs were available in Secure Cloud at the time of testing. |
 | RunPod response when a resume request is rejected due to insufficient funds | Untested on actual hardware. Handling of HTTP 402 is based on the official documentation. |
 | Keyboard controls in **Destroy instances** | Using Tab / Enter is untested. |
+| Default language on the English edition of Windows | Whether katago-gaas displays messages in English when `UI_LANG` is unspecified remains untested on actual hardware. |
 | Display scaling other than 100% | Window appearance and operation, including the **Destroy instances** window, are untested. |
 | Windows sign-out and shutdown | katago-gaas implements the stop request and cleanup handoff, but whether the instance stops remains untested. |
 | Forced termination in Task Manager | Whether the instance stops after forced termination remains untested. In this case, only the watchdog on the instance can stop it automatically. |

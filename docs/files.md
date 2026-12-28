@@ -12,7 +12,7 @@ Both providers share the following files.
 
 | File name | Contents |
 |---|---|
-| `katago-gaas.ini` | Settings such as the selected provider and GPU |
+| `katago-gaas.ini` | Settings such as the selected provider, GPU, and display language |
 | `katago-gaas.log` | Activity log |
 | `katago-gaas.log.old` | Previous activity log |
 | `last_create_error.log` | Record of responses to failed GPU rental requests and similar errors |
@@ -31,6 +31,7 @@ katago-gaas keeps the following files separate for each provider.
 
 RunPod does not let you choose the host machine, so katago-gaas keeps no record of machines where setup failed.
 
+katago-gaas writes each entry in `katago-gaas.log` in the display language in use at the time.
 If the log file is larger than 1 MiB when katago-gaas opens it, katago-gaas starts a new file and keeps 1 previous log file.
 
 If no API key was saved during initial setup, katago-gaas also looks for the following files.
@@ -77,7 +78,7 @@ katago-gaas keeps separate host key records for each provider to verify SSH endp
 
 Both providers use the same engine.
 
-If you already added the engine under its previous name, **KataGo (vast.ai)**, only the name changes the next time you click **Start** (起動).
+If you already added the engine under its previous name, **KataGo (vast.ai)**, only the name changes the next time you click **Start**.
 
 ## Outbound connections
 
@@ -113,9 +114,9 @@ You do not need to give the watchdog the account API key saved on your PC.
 
 **Deleting the executable or configuration file alone does not stop charges. Destroy your instances first.**
 
-1. Finish your analysis and select the provider you used from the **Provider** (サービス:) drop-down list in katago-gaas.
-2. Click **Destroy** (破棄) and wait for katago-gaas to confirm that the instances have been destroyed.
-3. Open the **vast.ai console** (vast.ai の管理画面) or **RunPod console** (RunPod の管理画面) and check that no KataGo instances remain.
+1. Finish your analysis and select the provider you used from the **Provider:** drop-down list in katago-gaas.
+2. Click **Destroy** and wait for katago-gaas to confirm that the instances have been destroyed.
+3. Click the third button in the lower left of the window (a purple square with an outward-pointing arrow) to open the **vast.ai console** or **RunPod console**. Check that no KataGo instances remain.
 4. If you used both providers, repeat these steps for the other provider.
 5. Close katago-gaas and LizzieYzy.
 6. Remove **KataGo (katago-gaas)** from the engine list in LizzieYzy. If the engine still has its previous name, remove **KataGo (vast.ai)**.

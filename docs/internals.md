@@ -168,8 +168,8 @@ The following confirmation applies when spare instances are disabled.
 
 | Response to the switch confirmation | Action |
 |---|---|
-| **Yes** (はい) | Confirms that the existing instance has been destroyed, then rents a new instance. |
-| **No** (いいえ) | Makes no changes and returns exit code 4. |
+| **Yes** | Confirms that the existing instance has been destroyed, then rents a new instance. |
+| **No** | Makes no changes and returns exit code 4. |
 | The command cannot prompt for confirmation | Makes no changes and returns exit code 4. |
 
 After you select **Yes**, katago-gaas checks the instance list twice.
@@ -194,7 +194,7 @@ katago-gaas treats an SSH connection failure as a problem on the machine.
 
 ### What happens when startup is interrupted
 
-On vast.ai, even if you click **Stop** (停止) or press Ctrl+C to interrupt startup after a resume request, `requestStart` waits for the full response (up to 30 seconds). This ensures that it detects a rejected resume request.
+On vast.ai, even if you click **Stop** or press Ctrl+C to interrupt startup after a resume request, `requestStart` waits for the full response (up to 30 seconds). This ensures that it detects a rejected resume request.
 
 | Instance prepared during the current startup process | Action |
 |---|---|

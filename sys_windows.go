@@ -22,6 +22,15 @@ func termSignals() []os.Signal { return []os.Signal{syscall.SIGTERM} }
 
 func ignorePipe() {}
 
+// osLang は Windows の表示言語から、表示の言語を決める(日本語のときだけ日本語、ほかは英語)。
+func osLang() langID {
+	id, _, _ := syscall.NewLazyDLL("kernel32.dll").NewProc("GetUserDefaultUILanguage").Call()
+	if id&0x3ff == 0x11 { // LANG_JAPANESE
+		return langJA
+	}
+	return langEN
+}
+
 const (
 	detachedProcess       = 0x00000008
 	createNewProcessGroup = 0x00000200

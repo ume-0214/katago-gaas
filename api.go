@@ -182,7 +182,7 @@ func (a *API) ListInstances(ctx context.Context, timeout time.Duration) ([]Insta
 			return nil, err
 		}
 		if st != http.StatusOK {
-			return nil, fmt.Errorf("一覧の取得に失敗しました (HTTP %d)", st)
+			return nil, errf("一覧の取得に失敗しました (HTTP %d)", st)
 		}
 		var r struct {
 			Success   *bool           `json:"success"`
@@ -190,10 +190,10 @@ func (a *API) ListInstances(ctx context.Context, timeout time.Duration) ([]Insta
 			NextToken json.RawMessage `json:"next_token"`
 		}
 		if err := json.Unmarshal(data, &r); err != nil {
-			return nil, fmt.Errorf("一覧の応答を読めません: %w", err)
+			return nil, errf("一覧の応答を読めません: %w", err)
 		}
 		if r.Instances == nil || (r.Success != nil && !*r.Success) {
-			return nil, errors.New("一覧の応答が想定と違います")
+			return nil, errors.New(tr("一覧の応答が想定と違います"))
 		}
 		for n := range *r.Instances {
 			all = append(all, (*r.Instances)[n].instance())
@@ -208,26 +208,26 @@ func (a *API) ListInstances(ctx context.Context, timeout time.Duration) ([]Insta
 		}
 		q.Set("after_token", tok)
 	}
-	return nil, errors.New("一覧のページが多すぎます")
+	return nil, errors.New(tr("一覧のページが多すぎます"))
 }
 
 // ShowInstance は1台の状態を返す。存在しなければ (nil, nil)。
 func (a *API) ShowInstance(ctx context.Context, timeout time.Duration, id string) (*Instance, error) {
 	if !reVastID.MatchString(id) {
-		return nil, fmt.Errorf("インスタンスの ID が正しくありません: %s", id)
+		return nil, errf("インスタンスの ID が正しくありません: %s", id)
 	}
 	st, data, err := a.call(ctx, timeout, http.MethodGet, "/v0/instances/"+id+"/", url.Values{"owner": {"me"}}, nil)
 	if err != nil {
 		return nil, err
 	}
 	if st != http.StatusOK {
-		return nil, fmt.Errorf("状態の取得に失敗しました (HTTP %d)", st)
+		return nil, errf("状態の取得に失敗しました (HTTP %d)", st)
 	}
 	var r struct {
 		Instances *vastInstance `json:"instances"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
-		return nil, fmt.Errorf("状態の応答を読めません: %w", err)
+		return nil, errf("状態の応答を読めません: %w", err)
 	}
 	if r.Instances == nil {
 		return nil, nil
@@ -255,7 +255,7 @@ func successReply(st int, data []byte) error {
 // 起動を断られたとき(GPU が他の利用者に使われているとき)は errStartRefused を含むエラーを返す。
 func (a *API) SetState(ctx context.Context, timeout time.Duration, id, state string) error {
 	if !reVastID.MatchString(id) {
-		return fmt.Errorf("インスタンスの ID が正しくありません: %s", id)
+		return errf("インスタンスの ID が正しくありません: %s", id)
 	}
 	st, data, err := a.call(ctx, timeout, http.MethodPut, "/v0/instances/"+id+"/", nil, map[string]string{"state": state})
 	if err != nil {
@@ -285,7 +285,7 @@ func startQueued(data []byte) bool {
 // Destroy は破棄を要求する。
 func (a *API) Destroy(ctx context.Context, timeout time.Duration, id string) error {
 	if !reVastID.MatchString(id) {
-		return fmt.Errorf("インスタンスの ID が正しくありません: %s", id)
+		return errf("インスタンスの ID が正しくありません: %s", id)
 	}
 	st, data, err := a.call(ctx, timeout, http.MethodDelete, "/v0/instances/"+id+"/", nil, map[string]string{})
 	if err != nil {
@@ -324,16 +324,16 @@ func (a *API) SearchOffers(ctx context.Context, timeout time.Duration) ([]Offer,
 		return nil, err
 	}
 	if st != http.StatusOK {
-		return nil, fmt.Errorf("検索に失敗しました (HTTP %d)", st)
+		return nil, errf("検索に失敗しました (HTTP %d)", st)
 	}
 	var r struct {
 		Offers *[]vastOffer `json:"offers"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
-		return nil, fmt.Errorf("検索の応答を読めません: %w", err)
+		return nil, errf("検索の応答を読めません: %w", err)
 	}
 	if r.Offers == nil {
-		return nil, errors.New("検索の応答が想定と違います")
+		return nil, errors.New(tr("検索の応答が想定と違います"))
 	}
 	offers := make([]Offer, 0, len(*r.Offers))
 	for _, v := range *r.Offers {
@@ -383,7 +383,7 @@ func classifyCreate(st int, data []byte, err error) (verdict string, id string) 
 func (a *API) Create(ctx context.Context, timeout time.Duration, offerID, onstart string) (verdict, id, raw string) {
 	c := a.cfg
 	if !reVastID.MatchString(offerID) {
-		return createRefused, "", "候補の ID が正しくありません: " + offerID
+		return createRefused, "", trf("候補の ID が正しくありません: %s", offerID)
 	}
 	body := map[string]any{
 		"client_id":        "me",
@@ -427,7 +427,7 @@ func (a *API) Credit(ctx context.Context, timeout time.Duration) (float64, error
 		Credit *float64 `json:"credit"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil || r.Credit == nil {
-		return 0, errors.New("残高の応答を読めません")
+		return 0, errors.New(tr("残高の応答を読めません"))
 	}
 	return *r.Credit, nil
 }
@@ -449,7 +449,7 @@ func (a *API) CheckKey(ctx context.Context, timeout time.Duration) (credit float
 		Credit *float64 `json:"credit"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil || r.Credit == nil {
-		return 0, errors.New("残高の応答を読めません")
+		return 0, errors.New(tr("残高の応答を読めません"))
 	}
 	return *r.Credit, nil
 }
@@ -471,7 +471,7 @@ func (a *API) ListSSHKeys(ctx context.Context, timeout time.Duration) ([]SSHKey,
 	}
 	var keys []SSHKey
 	if err := json.Unmarshal(data, &keys); err != nil {
-		return nil, errors.New("SSH 鍵の一覧の応答を読めません")
+		return nil, errors.New(tr("SSH 鍵の一覧の応答を読めません"))
 	}
 	return keys, nil
 }
@@ -502,7 +502,7 @@ func (a *API) AddSSHKey(ctx context.Context, timeout time.Duration, publicKey st
 func summarizeReply(st int, data []byte) string {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(data, &m) != nil || m == nil {
-		return fmt.Sprintf("HTTP %d (本文 %d バイト、JSON として読めません)", st, len(data))
+		return trf("HTTP %d (本文 %d バイト、JSON として読めません)", st, len(data))
 	}
 	out := fmt.Sprintf("HTTP %d", st)
 	for _, k := range []string{"success", "error", "msg", "new_contract"} {

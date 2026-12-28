@@ -29,7 +29,7 @@ SERVICE=vastai
 MAX_PRICE=0.25
 ```
 
-After saving the file, click **Refresh status** (状態を更新) in katago-gaas.
+After saving the file, click the teal circular arrow (**Refresh status**) in the lower left of the katago-gaas window.
 
 | Situation | How the maximum rate applies |
 |---|---|
@@ -45,7 +45,7 @@ If you lower the maximum rate and want to rent a replacement instance at the new
 | Setting | `SERVICE=vastai` | `SERVICE=runpod` |
 | Display in the window | **vast.ai** | **RunPod** |
 
-The default value of `SERVICE` is `vastai`. When you select a provider under **Provider** (サービス:) in the window, katago-gaas saves your selection in the configuration file.
+The default value of `SERVICE` is `vastai`. When you select a provider under **Provider:** in the window, katago-gaas saves your selection in the configuration file.
 
 On RunPod, katago-gaas uses only Secure Cloud.
 
@@ -72,7 +72,7 @@ Switching providers does not stop or destroy instances on the previous provider.
 
 ### Specify a GPU
 
-When you [choose a GPU](usage.md#choose-a-gpu) under **GPU to rent** (借りる GPU:) in the window, katago-gaas saves your selection as a setting such as `GPU=RTX 4090`.
+When you [choose a GPU](usage.md#choose-a-gpu) under **GPU to rent:** in the window, katago-gaas saves your selection as a setting such as `GPU=RTX 4090`.
 
 | `GPU` value | GPU names to search for |
 |---|---|
@@ -80,7 +80,7 @@ When you [choose a GPU](usage.md#choose-a-gpu) under **GPU to rent** (借りる 
 | `RTX 4090` | `RTX 4090` |
 | `RTX 5090` | `RTX 5090` |
 
-If you set `GPU_NAMES`, katago-gaas searches for the names you specify. The drop-down list displays **Specified in the configuration file** (設定ファイルの指定) and no longer lets you select a GPU.
+If you set `GPU_NAMES`, katago-gaas searches for the names you specify. The drop-down list displays **Set in config file** and no longer lets you select a GPU.
 
 To enable GPU selection in the window again, follow these steps.
 
@@ -91,7 +91,7 @@ If you also set the `GPU_NAMES` environment variable, remove it as well.
 
 ### Configure spare instances
 
-When you select the **Use a spare instance with a different GPU if the selected instance cannot resume** (再開できないときは別の GPU の予備を使う) checkbox, katago-gaas saves `USE_SPARES=1` in `katago-gaas.ini`. Both providers share this setting.
+When you select the **Use a spare with another GPU if resume fails** checkbox, katago-gaas saves `USE_SPARES=1` in `katago-gaas.ini`. Both providers share this setting.
 
 | Setting | Equivalent values |
 |---|---|
@@ -160,6 +160,22 @@ The startup timeout does not include the time needed to connect over SSH or set 
 
 - If the provider rejects a resume request because no GPUs are available, katago-gaas skips the `RESUME_TIMEOUT_SEC` wait on either provider. On vast.ai, it destroys the instance immediately, regardless of the spare instance setting.
 - If the provider accepts the resume request but the instance does not enter the running state, katago-gaas waits up to 120 seconds by default. If it cannot confirm startup, it destroys the instance and proceeds to resume a spare instance or rent a replacement.
+
+## Display language
+
+| Setting | Default value | Description |
+|---|---|---|
+| `UI_LANG` | Unspecified | Language for messages in the window and on the command line. Use `ja` for Japanese or `en` for English. |
+
+If you leave this setting unspecified, katago-gaas uses Japanese if the Windows display language is Japanese. Otherwise, it uses English.
+
+When you select **日本語** or **English** from the drop-down list at the bottom of the window, katago-gaas saves `UI_LANG=ja` or `UI_LANG=en`, respectively, in `katago-gaas.ini`.
+
+If you set the `UI_LANG` environment variable, it takes precedence over the configuration file. Selecting another language from the drop-down list has no effect. In English, the log pane displays `Could not change the display language. The UI_LANG environment variable takes precedence if set.`
+
+As with other settings, katago-gaas treats any value other than `ja` or `en` as a configuration error. For example, if you enter `UI_LANG=fr`, the English message reads `UI_LANG must be ja or en. Current value: fr`.
+
+Windows supplies the **Yes** and **No** buttons in confirmation dialogs, so they always use the Windows display language.
 
 ## Folders and connection endpoints
 

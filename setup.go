@@ -74,34 +74,34 @@ func (a *App) ensureSSHKey(ctx context.Context) (created bool, err error) {
 	pub := key + ".pub"
 	if _, err := os.Stat(key); errors.Is(err, os.ErrNotExist) {
 		if err := os.MkdirAll(filepath.Dir(key), 0o700); err != nil {
-			return false, fmt.Errorf("フォルダを作れません: %s", filepath.Dir(key))
+			return false, errf("フォルダを作れません: %s", filepath.Dir(key))
 		}
 		// 秘密鍵が無いのに公開鍵だけ残っている場合、その公開鍵はここでは使えない。
 		// ほかで使っている鍵かもしれないので、消さずに名前を変えて残す。
 		if _, err := os.Stat(pub); err == nil {
 			kept := fmt.Sprintf("%s.%s.bak", pub, time.Now().Format("20060102-150405"))
 			if err := os.Rename(pub, kept); err != nil {
-				return false, fmt.Errorf("残っている公開鍵を退避できません: %s", pub)
+				return false, errf("残っている公開鍵を退避できません: %s", pub)
 			}
 			a.say("秘密鍵の無い公開鍵が残っていたので、名前を変えて残しました: %s", kept)
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return false, fmt.Errorf("SSH の公開鍵を確かめられません: %s", pub)
+			return false, errf("SSH の公開鍵を確かめられません: %s", pub)
 		}
 		if err := a.sshKeygen(ctx, nil, "-q", "-t", "ed25519", "-N", "", "-C", "katago-gaas", "-f", key); err != nil {
-			return false, fmt.Errorf("SSH の鍵を作れませんでした(%s): %v", sshKeygenPath(a.cfg), err)
+			return false, errf("SSH の鍵を作れませんでした(%s): %v", sshKeygenPath(a.cfg), err)
 		}
 		created = true
 	} else if err != nil {
-		return false, fmt.Errorf("SSH の秘密鍵を確かめられません: %s", key)
+		return false, errf("SSH の秘密鍵を確かめられません: %s", key)
 	}
 	if _, err := os.Stat(pub); errors.Is(err, os.ErrNotExist) {
 		// 公開鍵のファイルだけ無い → 秘密鍵から作り直す
 		var out bytes.Buffer
 		if err := a.sshKeygen(ctx, &out, "-y", "-f", key); err != nil {
-			return created, fmt.Errorf("SSH の公開鍵を作れませんでした(鍵にパスフレーズが付いていると使えません): %s", key)
+			return created, errf("SSH の公開鍵を作れませんでした(鍵にパスフレーズが付いていると使えません): %s", key)
 		}
 		if err := os.WriteFile(pub, out.Bytes(), 0o644); err != nil {
-			return created, fmt.Errorf("SSH の公開鍵を保存できません: %s", pub)
+			return created, errf("SSH の公開鍵を保存できません: %s", pub)
 		}
 	}
 	if _, err := readPublicKey(pub); err != nil {
@@ -122,11 +122,11 @@ func normalizeKey(line string) string {
 func readPublicKey(pubPath string) (string, error) {
 	b, err := os.ReadFile(pubPath)
 	if err != nil {
-		return "", fmt.Errorf("SSH の公開鍵を読めません: %s", pubPath)
+		return "", errf("SSH の公開鍵を読めません: %s", pubPath)
 	}
 	k := normalizeKey(strings.TrimPrefix(string(b), "\ufeff"))
 	if k == "" {
-		return "", fmt.Errorf("SSH の公開鍵の中身が正しくありません: %s", pubPath)
+		return "", errf("SSH の公開鍵の中身が正しくありません: %s", pubPath)
 	}
 	return k, nil
 }
@@ -163,7 +163,7 @@ func (a *App) ensureKeyRegistered(ctx context.Context) (added bool, err error) {
 	name := a.cfg.svc().Name
 	reg, ok := a.api.(keyRegistrar)
 	if !ok {
-		return false, fmt.Errorf("%s では SSH 鍵の登録を扱えません", name)
+		return false, errf("%s では SSH 鍵の登録を扱えません", name)
 	}
 	k, err := readPublicKey(a.cfg.KeyFile + ".pub")
 	if err != nil {
@@ -183,15 +183,15 @@ func (a *App) ensureKeyRegistered(ctx context.Context) (added bool, err error) {
 	}
 	ok, err = has()
 	if err != nil {
-		return false, fmt.Errorf("%s に登録された SSH 鍵の一覧を取得できませんでした: %v", name, err)
+		return false, errf("%s に登録された SSH 鍵の一覧を取得できませんでした: %v", name, err)
 	}
 	if !ok {
 		if err := reg.AddSSHKey(ctx, 60*time.Second, k+" katago-gaas"); err != nil {
-			return false, fmt.Errorf("SSH 鍵を %s に登録できませんでした: %v", name, err)
+			return false, errf("SSH 鍵を %s に登録できませんでした: %v", name, err)
 		}
 		// 登録されたことを一覧で確かめる
 		if ok, err = has(); err != nil || !ok {
-			return false, fmt.Errorf("SSH 鍵を %s に登録しましたが、一覧で確かめられませんでした", name)
+			return false, errf("SSH 鍵を %s に登録しましたが、一覧で確かめられませんでした", name)
 		}
 		added = true
 	}
@@ -226,7 +226,7 @@ func findLizzieJar(dir string) string {
 func lizzieProgram(dir string) (exe string, args []string, err error) {
 	jar := findLizzieJar(dir)
 	if jar == "" {
-		return "", nil, fmt.Errorf("LizzieYzy が見つかりません(lizzie-yzy*.jar がありません): %s", dir)
+		return "", nil, errf("LizzieYzy が見つかりません(lizzie-yzy*.jar がありません): %s", dir)
 	}
 	java := "javaw"
 	if runtime.GOOS == "windows" {
@@ -238,7 +238,7 @@ func lizzieProgram(dir string) (exe string, args []string, err error) {
 	} else if p, e := exec.LookPath(java); e == nil {
 		exe = p
 	} else {
-		return "", nil, fmt.Errorf("LizzieYzy を起動するプログラム(Java)が見つかりません。Java 同梱の LizzieYzy(windows64.with.java)を使ってください: %s", dir)
+		return "", nil, errf("LizzieYzy を起動するプログラム(Java)が見つかりません。Java 同梱の LizzieYzy(windows64.with.java)を使ってください: %s", dir)
 	}
 	return exe, []string{"-jar", filepath.Base(jar)}, nil
 }
@@ -303,20 +303,20 @@ func readLizzieConfig(dir string) (root map[string]any, exists bool, err error) 
 		return map[string]any{}, false, nil
 	}
 	if err != nil {
-		return nil, false, fmt.Errorf("LizzieYzy の設定を読めません: %s", path)
+		return nil, false, errf("LizzieYzy の設定を読めません: %s", path)
 	}
 	b = bytes.TrimPrefix(b, []byte("\ufeff"))
 	if !utf8.Valid(b) {
-		return nil, true, fmt.Errorf("LizzieYzy の設定を読めません(文字の形式が想定と違います): %s", path)
+		return nil, true, errf("LizzieYzy の設定を読めません(文字の形式が想定と違います): %s", path)
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber() // 数値の書き方を変えない
 	if err := dec.Decode(&root); err != nil || root == nil {
-		return nil, true, fmt.Errorf("LizzieYzy の設定を読めません(形式が想定と違います): %s", path)
+		return nil, true, errf("LizzieYzy の設定を読めません(形式が想定と違います): %s", path)
 	}
 	// 後ろに余分な内容があるファイルは、書き換えるとその部分を失うので扱わない。
 	if _, err := dec.Token(); err != io.EOF {
-		return nil, true, fmt.Errorf("LizzieYzy の設定を読めません(形式が想定と違います): %s", path)
+		return nil, true, errf("LizzieYzy の設定を読めません(形式が想定と違います): %s", path)
 	}
 	return root, true, nil
 }
@@ -324,7 +324,7 @@ func readLizzieConfig(dir string) (root map[string]any, exists bool, err error) 
 // engineList は設定の中のエンジン一覧を取り出す。create のときは無ければ作る。
 // 想定と違う形(一覧が配列でないなど)ならエラー。
 func engineList(root map[string]any, create bool) (leelaz map[string]any, list []any, err error) {
-	bad := errors.New("LizzieYzy の設定の形式が想定と違います")
+	bad := errors.New(tr("LizzieYzy の設定の形式が想定と違います"))
 	switch v := root["leelaz"].(type) {
 	case map[string]any:
 		leelaz = v
@@ -475,17 +475,17 @@ func saveLizzieConfig(dir string, root map[string]any, exists bool) error {
 		if _, err := os.Stat(bak); errors.Is(err, os.ErrNotExist) {
 			old, err := os.ReadFile(path)
 			if err != nil {
-				return fmt.Errorf("LizzieYzy の設定を読めません: %s", path)
+				return errf("LizzieYzy の設定を読めません: %s", path)
 			}
 			if err := writeFileAtomic(bak, old, 0o644); err != nil {
-				return fmt.Errorf("LizzieYzy の設定の控えを作れません: %s", bak)
+				return errf("LizzieYzy の設定の控えを作れません: %s", bak)
 			}
 		} else if err != nil {
-			return fmt.Errorf("LizzieYzy の設定の控えを確かめられません: %s", bak)
+			return errf("LizzieYzy の設定の控えを確かめられません: %s", bak)
 		}
 	}
 	if err := writeFileAtomic(path, buf.Bytes(), 0o644); err != nil {
-		return fmt.Errorf("LizzieYzy の設定を書き込めません: %s", path)
+		return errf("LizzieYzy の設定を書き込めません: %s", path)
 	}
 	return nil
 }
@@ -498,7 +498,7 @@ func (a *App) setupNeeds() []string {
 	var needs []string
 	svc := a.cfg.svc()
 	if a.cfg.APIKey == "" {
-		needs = append(needs, svc.Name+" の API キー")
+		needs = append(needs, trf("%s の API キー", svc.Name))
 	}
 	keyOK := svc.RegisterKey && a.keyRegisteredLocally()
 	if !svc.RegisterKey {
@@ -507,14 +507,14 @@ func (a *App) setupNeeds() []string {
 		keyOK = err == nil
 	}
 	if !keyOK {
-		needs = append(needs, "SSH の鍵")
+		needs = append(needs, tr("SSH の鍵"))
 	} else if _, err := os.Stat(a.cfg.KeyFile); err != nil {
-		needs = append(needs, "SSH の鍵")
+		needs = append(needs, tr("SSH の鍵"))
 	}
 	if findLizzieJar(a.cfg.LizzieDir) == "" {
-		needs = append(needs, "LizzieYzy のフォルダ")
+		needs = append(needs, tr("LizzieYzy のフォルダ"))
 	} else if st, err := lizzieEngineState(a.cfg.LizzieDir, engineCommand(a.cfg)); err != nil || !st.Registered {
-		needs = append(needs, "LizzieYzy のエンジン登録")
+		needs = append(needs, tr("LizzieYzy のエンジン登録"))
 	}
 	return needs
 }
@@ -531,12 +531,12 @@ func (a *App) setup(ctx context.Context, ui setupUI) bool {
 	// 1. API キー
 	svc := cfg.svc()
 	name := svc.Name
-	noCredit := name + " の残高がありません。\r\nGPU を借りるには、" + name + " の Billing ページでチャージしてください。\r\n" + svc.BillingURL
-	offline := name + " に接続できませんでした。\r\nインターネット接続を確かめて、もう一度「初期設定」を実行してください。"
+	noCredit := trf("%s の残高がありません。\r\nGPU を借りるには、%s の Billing ページでチャージしてください。\r\n%s", name, name, svc.BillingURL)
+	offline := trf("%s に接続できませんでした。\r\nインターネット接続を確かめて、もう一度「初期設定」を実行してください。", name)
 	a.say("初期設定 1/3: %s の API キーを確かめます", name)
-	msg := name + " の API キーを貼り付けてください。\r\n\r\n" +
-		svc.KeyHelp + "\r\n" +
-		"キーはこの PC の中に、あなたの Windows アカウントでだけ読める形で保存します。"
+	msg := trf("%s の API キーを貼り付けてください。\r\n\r\n"+
+		"%s\r\n"+
+		"キーはこの PC の中に、あなたの Windows アカウントでだけ読める形で保存します。", name, tr(svc.KeyHelp))
 	for {
 		if cfg.APIKey == "" {
 			key, ok := ui.AskAPIKey(msg)
@@ -546,19 +546,19 @@ func (a *App) setup(ctx context.Context, ui setupUI) bool {
 			}
 			key = strings.TrimSpace(key)
 			if !validKey(key) {
-				msg = "API キーの形が正しくありません。もう一度貼り付けてください。"
+				msg = tr("API キーの形が正しくありません。もう一度貼り付けてください。")
 				continue
 			}
 			a.api.SetKey(key)
 			credit, err := a.api.CheckKey(ctx, 30*time.Second)
 			if errors.Is(err, errBadKey) {
 				a.api.SetKey("")
-				msg = "この API キーは " + name + " に受け付けられませんでした。\r\nキーを確かめて、もう一度貼り付けてください。"
+				msg = trf("この API キーは %s に受け付けられませんでした。\r\nキーを確かめて、もう一度貼り付けてください。", name)
 				continue
 			}
 			if errors.Is(err, errKeyScope) {
 				a.api.SetKey("")
-				msg = "この API キーには、必要な権限が付いていません。\r\n" + svc.KeyHelp + "\r\nキーを作り直して、もう一度貼り付けてください。"
+				msg = trf("この API キーには、必要な権限が付いていません。\r\n%s\r\nキーを作り直して、もう一度貼り付けてください。", tr(svc.KeyHelp))
 				continue
 			}
 			if err != nil {
@@ -584,10 +584,10 @@ func (a *App) setup(ctx context.Context, ui setupUI) bool {
 		if errors.Is(err, errBadKey) || errors.Is(err, errKeyScope) {
 			if errors.Is(err, errKeyScope) {
 				a.say("保存されている API キーには、必要な権限が付いていません。入力し直してください")
-				msg = "保存されている API キーには、必要な権限が付いていません。\r\n" + svc.KeyHelp + "\r\n新しい API キーを貼り付けてください。"
+				msg = trf("保存されている API キーには、必要な権限が付いていません。\r\n%s\r\n新しい API キーを貼り付けてください。", tr(svc.KeyHelp))
 			} else {
 				a.say("保存されている API キーが %s に受け付けられませんでした。入力し直してください", name)
-				msg = "保存されている API キーは " + name + " に受け付けられませんでした。\r\n新しい API キーを貼り付けてください。"
+				msg = trf("保存されている API キーは %s に受け付けられませんでした。\r\n新しい API キーを貼り付けてください。", name)
 			}
 			cfg.APIKey = ""
 			a.api.SetKey("")
@@ -610,7 +610,7 @@ func (a *App) setup(ctx context.Context, ui setupUI) bool {
 	a.say("初期設定 2/3: SSH の鍵を確かめます")
 	if _, err := exec.LookPath(cfg.SSHExe); err != nil {
 		a.say("ssh が見つかりません: %s", cfg.SSHExe)
-		ui.Info("ssh が見つかりません。\r\nWindows の「オプション機能」で「OpenSSH クライアント」を追加してから、もう一度実行してください。\r\n" + cfg.SSHExe)
+		ui.Info(trf("ssh が見つかりません。\r\nWindows の「オプション機能」で「OpenSSH クライアント」を追加してから、もう一度実行してください。\r\n%s", cfg.SSHExe))
 		return false
 	}
 	created, err := a.ensureSSHKey(ctx)
@@ -650,13 +650,13 @@ func (a *App) setup(ctx context.Context, ui setupUI) bool {
 	if findLizzieJar(cfg.LizzieDir) == "" {
 		dir := ""
 		for _, c := range findLizzieDirs(cfg.Home) {
-			if ui.Confirm("LizzieYzy が見つかりました。これを使いますか?\r\n\r\n" + c) {
+			if ui.Confirm(trf("LizzieYzy が見つかりました。これを使いますか?\r\n\r\n%s", c)) {
 				dir = c
 				break
 			}
 		}
-		msg := "LizzieYzy のフォルダ(lizzie-yzy～.jar のあるフォルダ)を選んでください。\r\n\r\n" +
-			"まだ入れていない場合は、先に LizzieYzy をダウンロードして展開してください\r\n(Java 同梱の windows64.with.java 版):\r\n" + lizzieReleaseURL
+		msg := trf("LizzieYzy のフォルダ(lizzie-yzy～.jar のあるフォルダ)を選んでください。\r\n\r\n"+
+			"まだ入れていない場合は、先に LizzieYzy をダウンロードして展開してください\r\n(Java 同梱の windows64.with.java 版):\r\n%s", lizzieReleaseURL)
 		for dir == "" {
 			d, ok := ui.PickFolder(msg)
 			if !ok {
@@ -664,7 +664,7 @@ func (a *App) setup(ctx context.Context, ui setupUI) bool {
 				return false
 			}
 			if findLizzieJar(d) == "" {
-				msg = "選んだフォルダに LizzieYzy(lizzie-yzy～.jar)がありません。\r\nもう一度選んでください。\r\n\r\n" + d
+				msg = trf("選んだフォルダに LizzieYzy(lizzie-yzy～.jar)がありません。\r\nもう一度選んでください。\r\n\r\n%s", d)
 				continue
 			}
 			dir = d
@@ -687,23 +687,23 @@ func (a *App) setup(ctx context.Context, ui setupUI) bool {
 	st, err := lizzieEngineState(cfg.LizzieDir, command)
 	if err != nil {
 		a.say("%v", err)
-		ui.Info(err.Error() + "\r\n\r\nLizzieYzy のエンジン設定に、次のコマンドを手で登録してください:\r\n" + command)
+		ui.Info(trf("%s\r\n\r\nLizzieYzy のエンジン設定に、次のコマンドを手で登録してください:\r\n%s", err.Error(), command))
 		return false
 	}
 	if !st.Registered {
-		q := "LizzieYzy にエンジン「" + engineName + "」を登録します。\r\n\r\n" +
-			"LizzieYzy が開いている場合は、先に閉じてください。\r\n登録しますか?"
+		q := trf("LizzieYzy にエンジン「%s」を登録します。\r\n\r\n"+
+			"LizzieYzy が開いている場合は、先に閉じてください。\r\n登録しますか?", engineName)
 		if !ui.Confirm(q) {
 			a.say("初期設定を中止しました(LizzieYzy のエンジンが未登録です)")
 			return false
 		}
 		makeDefault := true
 		if st.Others > 0 {
-			makeDefault = ui.Confirm(fmt.Sprintf("LizzieYzy には、ほかのエンジンが %d 件登録されています。\r\n\r\n「%s」を既定のエンジン(起動時に使うエンジン)にしますか?\r\n「いいえ」を選んだ場合は、LizzieYzy のエンジンの一覧から選んで使います。", st.Others, engineName))
+			makeDefault = ui.Confirm(trf("LizzieYzy には、ほかのエンジンが %d 件登録されています。\r\n\r\n「%s」を既定のエンジン(起動時に使うエンジン)にしますか?\r\n「いいえ」を選んだ場合は、LizzieYzy のエンジンの一覧から選んで使います。", st.Others, engineName))
 		}
 		if err := registerLizzieEngine(cfg.LizzieDir, command, makeDefault); err != nil {
 			a.say("%v", err)
-			ui.Info(err.Error() + "\r\n\r\nLizzieYzy のエンジン設定に、次のコマンドを手で登録してください:\r\n" + command)
+			ui.Info(trf("%s\r\n\r\nLizzieYzy のエンジン設定に、次のコマンドを手で登録してください:\r\n%s", err.Error(), command))
 			return false
 		}
 		a.say("LizzieYzy にエンジン「%s」を登録しました", engineName)
