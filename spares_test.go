@@ -424,7 +424,7 @@ func TestPendingKnown(t *testing.T) {
 
 // --- 設定 ---
 
-// 有効にしていないとき、対応していないサービスのときは、これまでどおり「1台だけ」で動く。
+// 有効にしていないときは、これまでどおり「1台だけ」で動く。
 func TestSparesOffKeepsSingleInstance(t *testing.T) {
 	t.Run("RunPod で無効", func(t *testing.T) {
 		e := newRunPodEnv(t)
@@ -436,11 +436,10 @@ func TestSparesOffKeepsSingleInstance(t *testing.T) {
 			t.Errorf("状態を変える要求が出ています: %v", mu)
 		}
 	})
-	t.Run("vast.ai で有効", func(t *testing.T) {
+	t.Run("vast.ai で無効", func(t *testing.T) {
 		e := newEnv(t)
-		e.cfg.Spares = true
 		if e.cfg.spares() {
-			t.Fatal("vast.ai で有効になっています")
+			t.Fatal("設定していないのに有効になっています")
 		}
 		e.m.add(1, "katago", "stopped")
 		e.m.add(2, "katago", "stopped")
@@ -475,14 +474,21 @@ func TestUseSparesConfig(t *testing.T) {
 	if err != nil || c.Spares || len(warns) != 1 {
 		t.Errorf("誤った値のときの既定値: Spares = %v, warns = %v, err = %v", c != nil && c.Spares, warns, err)
 	}
-	// 設定ファイルからも読める。vast.ai では、設定していても使わない。
+	// 設定ファイルからも読める。vast.ai でも使う。
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "katago-gaas.ini"), []byte("USE_SPARES=1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c, err = loadConfig(dir, envMap(map[string]string{"KATAGO_GAAS_HOME": t.TempDir()}))
-	if err != nil || !c.Spares || c.spares() {
+	if err != nil || !c.Spares || !c.spares() {
 		t.Errorf("vast.ai: Spares = %v, spares() = %v, err = %v", c != nil && c.Spares, c != nil && c.spares(), err)
+	}
+	// 対応していないサービスでは、設定していても使わない。
+	plain := *svcVast
+	plain.Spares = false
+	c.Service = &plain
+	if c.spares() {
+		t.Error("対応していないサービスで有効になっています")
 	}
 }
 

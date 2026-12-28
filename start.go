@@ -141,7 +141,7 @@ type starter struct {
 	cancelMark string          // 開始時の「中止の合図」の印
 
 	ownID         string // この実行で動かし始めたインスタンス(無ければ空)。準備が終わるまでは終了時に後始末する
-	ownKind       string // "new"(新しく借りた → 破棄する) / "resumed"(再開した → 停止する) / "prepared"(準備まで終えた後に中止された → 停止する)
+	ownKind       string // "new"(新しく借りた → 破棄する) / "resumed"(再開した → 停止する) / "prepared"(準備まで終えた後に中止された → 停止する) / "refused"(再開を断られ、要求が順番待ちとして残った → 破棄する)
 	createPending bool   // 借りる要求を出したが、結果をまだ確かめていない
 	ready         bool
 	failKind      string // "local"(手元の問題) / "machine"(インスタンス側の問題)
@@ -350,13 +350,18 @@ func (s *starter) run() int {
 				s.setActive(id)
 				// 起動をはっきり断られたとき(GPU が他の利用者に使われているとき)は、待たずに借り直す。
 				// それ以外の失敗は、要求が通っていることがあるので、起動するかどうかを待って確かめる。
-				startErr := s.api.SetState(s.ctx, 120*time.Second, id, "running")
+				startErr := s.requestStart(id)
 				if errors.Is(startErr, errNoFunds) {
 					// 借り直しても同じ理由で断られるので、破棄しない(終了時の後始末で、止まっていることを確かめる)。
 					s.say("残高が足りないため、再開できませんでした。チャージしてから、もう一度起動してください: %s", svc.BillingURL)
 					return 1
 				}
 				refused := errors.Is(startErr, errStartRefused)
+				if refused && svc.StartQueues {
+					// 断られた要求は順番待ちとして残り、GPU が空くとひとりでに起動する。
+					// 後始末でも、停止ではなく破棄する。
+					s.ownKind = "refused"
+				}
 				if !refused && s.prepare(id, cfg.ResumeTimeoutSec, false) && !s.cancelled() {
 					s.ready = true
 					s.say("準備完了(再開): インスタンス %s", id)
@@ -364,7 +369,7 @@ func (s *starter) run() int {
 					return 0
 				}
 				if s.cancelled() {
-					return s.cancelRC() // 後始末で停止する
+					return s.cancelRC() // 後始末で停止する(順番待ちが残るサービスで断られたときは破棄する)
 				}
 				if !refused && s.failKind == "local" {
 					s.say("手元の問題のため中止します")
@@ -525,7 +530,7 @@ func (s *starter) rentNew() (rc int, noGPU bool) {
 		s.createPending = false
 		s.clearPending() // どのインスタンスか分かったので、以後は ID で後始末できる
 		s.setActive(s.ownID)
-		if s.spare && svc.HostKeyAlias {
+		if s.hostKeyByID() {
 			// 停止中のインスタンスのホスト鍵は残し、もう無いインスタンスの分だけ取り除く
 			_ = pruneKnownHosts(cfg.KnownHosts, s.keep)
 		} else {
@@ -566,6 +571,7 @@ func (s *starter) rentNew() (rc int, noGPU bool) {
 // 停止中のインスタンスを GPU の種類ごとに残しておき、選んでいる GPU のインスタンスの再開を断られたら、
 // 新しく借りる前に、ほかの停止中のインスタンスを順に再開してみる。
 // 同時に動かすのは1台だけ。起動を断られたことがすぐ分かるサービス(service.Spares)だけで使う。
+// 断られた起動の要求が順番待ちとして残るサービス(service.StartQueues)では、断られたインスタンスは残さずに破棄する。
 
 // resumeSpare の結果。
 const (
@@ -747,6 +753,20 @@ func (s *starter) runSpares(mine []Instance) int {
 	return 1
 }
 
+// requestStart は、停止中のインスタンス id の起動を要求する。
+// 断られた要求が順番待ちとして残るサービスでは、途中で中止されても応答を最後まで受け取る
+// (断られたかどうかが分からないまま終わると、順番待ちの残ったインスタンスを、停止中のものとして残してしまう)。
+func (s *starter) requestStart(id string) error {
+	if s.cfg.svc().StartQueues {
+		return s.api.SetState(context.Background(), 30*time.Second, id, "running")
+	}
+	return s.api.SetState(s.ctx, 120*time.Second, id, "running")
+}
+
+// hostKeyByID は、新しく借りたときに、ホスト鍵の記録を作り直さずに、もう無いインスタンスの分だけ取り除くかどうか。
+// 停止中のインスタンスを複数持つときは、残しておくインスタンスのホスト鍵を消さない。
+func (s *starter) hostKeyByID() bool { return s.spare }
+
 // sameGPU は、GPU の種類の名前が同じかどうか(どちらかが空なら、同じとはみなさない)。
 func sameGPU(a, b string) bool {
 	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
@@ -771,6 +791,7 @@ func cheaperSpare(a, b *Instance) bool {
 
 // resumeSpare は停止中のインスタンス c を再開して準備する。
 // 起動を断られたインスタンスは破棄せずに残す(次は再開できるかもしれない)。
+// ただし、断られた要求が順番待ちとして残るサービスでは破棄する。
 func (s *starter) resumeSpare(c Instance) int {
 	cfg := s.cfg
 	svc := cfg.svc()
@@ -790,11 +811,23 @@ func (s *starter) resumeSpare(c Instance) int {
 	}
 	s.ownID, s.ownKind = id, "resumed"
 	s.setActive(id)
-	startErr := s.api.SetState(s.ctx, 120*time.Second, id, "running")
+	startErr := s.requestStart(id)
 	if errors.Is(startErr, errNoFunds) {
 		// どのインスタンスでも同じ理由で断られるので、ここでやめる(終了時の後始末で、止まっていることを確かめる)。
 		s.say("残高が足りないため、再開できませんでした。チャージしてから、もう一度起動してください: %s", svc.BillingURL)
 		return abort(1)
+	}
+	if errors.Is(startErr, errStartRefused) && svc.StartQueues {
+		// 断られた要求は順番待ちとして残り、GPU が空くとひとりでに起動する(誰も使っていないのに課金が始まる)。
+		// 順番待ちを取り消せることを確かめられていないので、このインスタンスは残さずに破棄する。
+		s.ownKind = "refused" // 破棄を確認できずに終わるときは、後始末でもう一度破棄する
+		s.say("再開を断られました(GPU がほかの利用者に使われています)。%s では、断られた再開が後からひとりでに始まるので、このインスタンスは破棄します", svc.Name)
+		if !s.destroyVerified(bg, id) {
+			s.say("【警告】破棄を確認できませんでした。確認してください: %s", cfg.consoleURL())
+			return abort(1)
+		}
+		s.ownID, s.ownKind = "", ""
+		return resumeGone
 	}
 	if errors.Is(startErr, errStartRefused) {
 		// 断られたので動いていないはずだが、残しておくインスタンスなので、停止中のままであることを確かめる。
@@ -890,6 +923,14 @@ func (s *starter) cleanup() {
 	bg := context.Background()
 	consoleURL := s.cfg.consoleURL()
 	switch {
+	case s.ownID != "" && s.ownKind == "refused":
+		// 再開を断られたインスタンス。再開の要求が順番待ちとして残っているので、停止ではなく破棄する。
+		s.say("再開を断られたインスタンス %s は、後からひとりでに起動することがあるので破棄します", s.ownID)
+		if s.destroyVerified(bg, s.ownID) {
+			s.say("破棄を確認しました")
+		} else {
+			s.say("【警告】破棄を確認できませんでした。必ず確認してください: %s", consoleURL)
+		}
 	case s.ownID != "" && (s.ownKind == "resumed" || s.ownKind == "prepared"):
 		if s.ownKind == "prepared" {
 			s.say("中止されたので、準備の終わったインスタンス %s を停止します", s.ownID)
@@ -1015,8 +1056,9 @@ func (s *starter) writeSSHConf(id, host string, port int) error {
 	}
 	// 再開のたびに接続先が変わるサービスでは、ホスト鍵を接続先ではなくインスタンスの ID で覚える
 	// (接続先が変わっても同じ鍵であることを確かめられ、別のインスタンスに割り当て直された接続先にはつながらない)。
+	// 停止中のインスタンスを複数持つときも、台ごとに覚えておけるように ID で覚える。
 	alias := ""
-	if cfg.svc().HostKeyAlias {
+	if cfg.svc().HostKeyAlias || s.spare {
 		if !reAliasID.MatchString(id) {
 			return fmt.Errorf("インスタンスの ID が正しくありません: %s", id)
 		}

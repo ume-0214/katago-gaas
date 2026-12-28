@@ -252,6 +252,7 @@ func successReply(st int, data []byte) error {
 }
 
 // SetState は停止("stopped")または起動("running")を要求する。要求が受け付けられたら nil。
+// 起動を断られたとき(GPU が他の利用者に使われているとき)は errStartRefused を含むエラーを返す。
 func (a *API) SetState(ctx context.Context, timeout time.Duration, id, state string) error {
 	if !reVastID.MatchString(id) {
 		return fmt.Errorf("インスタンスの ID が正しくありません: %s", id)
@@ -260,7 +261,25 @@ func (a *API) SetState(ctx context.Context, timeout time.Duration, id, state str
 	if err != nil {
 		return err
 	}
+	if state == "running" && startQueued(data) {
+		return fmt.Errorf("%w: %s", errStartRefused, summarizeReply(st, data))
+	}
 	return successReply(st, data)
+}
+
+// startQueued は、起動の要求への応答が「GPU が空いていないので順番待ちにした」かどうか。
+// vast.ai は、停止中のインスタンスの GPU が他の利用者に使われていると、HTTP 200 で
+// {"success": false, "error": "resources_unavailable", "msg": "... state change queued."} を返す(2026 年 12 月の実測)。
+// インスタンスの状態は停止中のままで、GPU が空いたときにひとりでに起動する。
+func startQueued(data []byte) bool {
+	var r struct {
+		Success *bool  `json:"success"`
+		Error   string `json:"error"`
+	}
+	if json.Unmarshal(data, &r) != nil {
+		return false
+	}
+	return r.Success != nil && !*r.Success && r.Error == "resources_unavailable"
 }
 
 // Destroy は破棄を要求する。

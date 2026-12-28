@@ -162,6 +162,8 @@ type mockInst struct {
 	countdown  int    // あと何回の参照で移るか
 	hidden     int    // あと何回の一覧のあいだ現れないか
 	neverStart bool   // 起動を要求しても running にならない
+	refuse     bool   // 起動を要求すると「GPU が空いていないので順番待ちにした」と断られる
+	queued     bool   // 断られた起動の要求が、順番待ちとして残っている(GPU が空くとひとりでに起動する)
 	gpu        string // GPU の名前(空なら、記録した応答のまま = RTX 3090)
 }
 
@@ -441,6 +443,12 @@ func (m *mockAPI) handle(r *http.Request, body []byte) (status int, reply []byte
 				}
 			}
 		case "running":
+			if i.refuse {
+				// 記録した応答のとおり、HTTP 200 で断る。状態は停止中のまま変わらない。
+				// 順番待ちは、停止を要求しても消えないものとして扱う(消えることを実機で確かめられていない)。
+				i.queued = true
+				return 200, readTestdata(m.t, "start_resources_unavailable.json"), req.State, m.states, false
+			}
 			m.started[id] = true
 			i.intended = "running"
 			if !i.neverStart {

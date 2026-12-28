@@ -39,6 +39,7 @@ type service struct {
 	BootPrep     bool // 新しく借りたインスタンスが、起動時に自分で KataGo の準備と試運転を始める
 	PackBoot     bool // 起動時のスクリプトの長さに上限があるので、短くまとめて渡す
 	Spares       bool // 停止中のインスタンスを複数持てる(起動を断られたことがすぐ分かるので、別のインスタンスをすぐ試せる)
+	StartQueues  bool // 断られた起動の要求が順番待ちとして残り、GPU が空くとひとりでに起動する(断られたインスタンスは残さずに破棄する)
 
 	ResumeHint  string // 再開にかかる時間の目安
 	BootHint    string // 新しく借りたときの起動にかかる時間の目安
@@ -70,6 +71,8 @@ var svcVast = &service{
 	RegisterKey: true,
 	BootPrep:    true,
 	PackBoot:    true,
+	Spares:      true,
+	StartQueues: true,
 
 	ResumeHint:  "30 秒〜1分ほど",
 	BootHint:    "1〜7分",
@@ -143,7 +146,7 @@ type Provider interface {
 	// ShowInstance は1台の状態を返す。存在しなければ (nil, nil)。
 	ShowInstance(ctx context.Context, timeout time.Duration, id string) (*Instance, error)
 	// SetState は停止("stopped")または起動("running")を要求する。要求が受け付けられたら nil。
-	// 起動をはっきり断られたとき(待っても動き出さないとき)は errStartRefused、
+	// 起動をはっきり断られたとき(GPU が他の利用者に使われているとき)は errStartRefused、
 	// 残高が足りなくて断られたときは errNoFunds を含むエラーを返す。
 	SetState(ctx context.Context, timeout time.Duration, id, state string) error
 	// Destroy は破棄を要求する。
