@@ -142,7 +142,9 @@ type starter struct {
 
 	ownID         string // この実行で動かし始めたインスタンス(無ければ空)。準備が終わるまでは終了時に後始末する
 	ownKind       string // "new"(新しく借りた → 破棄する) / "resumed"(再開した → 停止する) / "prepared"(準備まで終えた後に中止された → 停止する) / "refused"(再開を断られ、要求が順番待ちとして残った → 破棄する)
-	createPending bool   // 借りる要求を出したが、結果をまだ確かめていない
+	oldID         string // 起動が遅くて別の場所で借り直したときの、前のインスタンス。破棄を確かめるまで残す(終了時に破棄する)
+	boot          bootHead
+	createPending bool // 借りる要求を出したが、結果をまだ確かめていない
 	ready         bool
 	failKind      string // "local"(手元の問題) / "machine"(インスタンス側の問題)
 
@@ -151,6 +153,15 @@ type starter struct {
 	keep    map[string]bool // 借りる前からある KataGo 用のインスタンス(借りる要求の結果として扱わず、後始末でも破棄しない)
 	abortRC int             // resumeSpare が resumeAbort を返したときの終了コード
 	rented  string          // rentNew で借りた GPU の種類
+}
+
+// bootHead は、新しく借りたインスタンスの起動を swapSlow が先に待った結果。prepare が引き継ぐ。
+type bootHead struct {
+	id    string
+	since time.Time // 起動を待ち始めた時刻(起動待ちの上限は、ここから数える)
+	up    bool      // 起動を確かめた。host と port はそのときの接続先
+	host  string
+	port  int
 }
 
 // start は GPU で KataGo を使える状態にする。
@@ -537,6 +548,9 @@ func (s *starter) rentNew() (rc int, noGPU bool) {
 			_ = os.WriteFile(cfg.KnownHosts, nil, 0o600) // 新しいインスタンスなので、ホスト鍵の記録を作り直す
 		}
 		s.say("インスタンス %s の起動を待っています(%sかかります)", s.ownID, tr(svc.BootHint))
+		if !s.swapSlow(o, onstart, keepIDs) {
+			return end(1) // 後始末は終了時に行う
+		}
 		if s.prepare(s.ownID, cfg.BootTimeoutSec, true) && !s.cancelled() {
 			s.ready = true
 			s.rented = o.GPUName
@@ -564,6 +578,125 @@ func (s *starter) rentNew() (rc int, noGPU bool) {
 
 	s.say("どの候補でも準備できませんでした")
 	return 1, true
+}
+
+// --- 起動の遅いインスタンスの借り直し ---
+
+// slowBootSwaps は、起動が遅いときに別の場所で借り直す回数の上限。最後に借りたものは、遅くても待つ。
+const slowBootSwaps = 2
+
+// bootedWithin は、インスタンス id が until までに起動する(SSH の接続先が割り当たる)かどうかを見る。
+// until を過ぎていても、1 回は問い合わせる。
+//   - at: 起動していれば、その接続先(起動していなければ nil)
+//   - slow: 起動していないことを、最後の問い合わせで確かめた(問い合わせに失敗しただけなら false)
+//   - where: 最後に見えた場所(分からなければ空)
+func (s *starter) bootedWithin(id string, until time.Time) (at *addr, slow bool, where string) {
+	for {
+		if s.cancelled() {
+			return nil, false, where
+		}
+		inst, err := s.api.ShowInstance(s.ctx, 20*time.Second, id)
+		slow = false
+		if err == nil && inst != nil {
+			where = strings.TrimSpace(inst.Geolocation)
+			if h := strings.TrimSpace(inst.PublicIP); inst.ActualStatus == "running" && inst.IntendedStatus == "running" && inst.sshPort() > 0 && reHost.MatchString(h) {
+				return &addr{h, inst.sshPort()}, false, where
+			}
+			slow = true
+		}
+		if !time.Now().Before(until) {
+			return nil, slow, where
+		}
+		s.snooze(2 * time.Second)
+	}
+}
+
+// swapSlow は、新しく借りたインスタンス(ownID)の起動が遅いときに、別の場所で借り直して乗り換える。
+// 先に別の場所で借りてから、遅いほうを破棄する(借りられなければ、いまのインスタンスをそのまま待つ)。
+// 起動が遅いのは、たいてい割り当てられたマシンの側の事情なので、同じ場所は避けて借りる。
+// 借り直しは、借りる要求 1 回(rentNew の候補 1 つ)につき slowBootSwaps 回まで。
+// ここで待った分と、確かめた接続先は、s.boot に入れて prepare に引き継ぐ。起動待ちの数え方は次のとおり。
+//   - 起点は、インスタンスごとに 1 回だけ決める(待ち始めたとき。借り直したものは、借りられたとき)
+//   - 起動待ちの上限(BOOT_TIMEOUT_SEC)を過ぎていたら、借り直さない(見切るかどうかは prepare が決める)
+//   - prepare は、上限を過ぎていても、1 回は状態を確かめてから見切る
+//
+// 戻り値が false なら、これ以上は進めない(後始末は終了時に行う)。
+func (s *starter) swapSlow(o Offer, boot string, keepIDs []string) bool {
+	cfg := s.cfg
+	s.boot = bootHead{}
+	rel, can := s.api.(relocator)
+	// 見切りが起動待ちの上限以上なら、借り直す前に上限に達する。
+	if !can || cfg.SlowBootSec <= 0 || cfg.SlowBootSec >= cfg.BootTimeoutSec {
+		return true
+	}
+	bg := context.Background()
+	slowAfter := cfg.wait(time.Duration(cfg.SlowBootSec) * time.Second)
+	giveUpAfter := cfg.wait(time.Duration(cfg.BootTimeoutSec) * time.Second)
+	var avoid []string
+	for n := 0; n < slowBootSwaps; n++ {
+		if s.boot.id != s.ownID {
+			s.boot = bootHead{id: s.ownID, since: time.Now()}
+		}
+		since := s.boot.since
+		at, slow, where := s.bootedWithin(s.ownID, since.Add(slowAfter))
+		if at != nil {
+			s.boot.up, s.boot.host, s.boot.port = true, at.host, at.port
+			return true
+		}
+		if !slow || s.cancelled() || time.Since(since) >= giveUpAfter {
+			return true
+		}
+		if where != "" {
+			avoid = append(avoid, where)
+		}
+		s.say("起動に %d 秒以上かかっているので、別の場所で借り直します", cfg.SlowBootSec)
+		// いまのインスタンスは、この要求の結果ではない。結果が分からなかったときに取り違えないよう、記録に残す。
+		known := append(append([]string{}, keepIDs...), s.ownID)
+		if err := s.markPending(o.ID, time.Now(), known...); err != nil {
+			s.say("記録を書き込めないため、借り直さずに起動を待ちます: %s", cfg.pendingPath())
+			return true
+		}
+		s.createPending = true
+		// 借りる要求を出す前なら、中止の合図で打ち切る。出した後は打ち切らない
+		// (中断されても、結果を受け取ってから後始末する)。
+		verdict, id, place, raw := rel.CreateElsewhere(s.ctx, 120*time.Second, o.ID, boot, avoid)
+		switch verdict {
+		case createRefused:
+			s.createPending = false
+			s.clearPending()
+			if s.cancelled() {
+				return true
+			}
+			_ = os.WriteFile(cfg.createLogPath(), []byte(raw+"\n"), 0o600)
+			s.say("別の場所では借りられなかったので、このまま起動を待ちます")
+			return true
+		case createUnknown:
+			// 借りられているかもしれない。2 台目が残らないよう、ここで止めて後始末に任せる。
+			_ = os.WriteFile(cfg.createLogPath(), []byte(raw+"\n"), 0o600)
+			s.say("借り直せたか分からないので、中止します")
+			s.say("  応答: %s", truncate(raw, 200))
+			return false
+		}
+		s.createPending = false
+		s.clearPending()
+		s.oldID, s.ownID = s.ownID, id
+		s.boot = bootHead{id: id, since: time.Now()}
+		s.setActive(s.ownID)
+		if place == "" {
+			place = "?"
+		}
+		s.say("借り直しました(%s)。起動の遅いインスタンス %s を破棄します", place, s.oldID)
+		if !s.destroyVerified(bg, s.oldID) {
+			s.say("【警告】インスタンス %s の破棄を確認できませんでした。確認してください: %s", s.oldID, cfg.consoleURL())
+			return false // 終了時にもう一度破棄を試みる
+		}
+		s.oldID = ""
+		if s.cancelled() {
+			return true
+		}
+		s.say("インスタンス %s の起動を待っています(%sかかります)", s.ownID, tr(cfg.svc().BootHint))
+	}
+	return true
 }
 
 // --- 停止中のインスタンスを複数持つ動き方(USE_SPARES) ---
@@ -922,6 +1055,15 @@ func (s *starter) cleanup() {
 	}
 	bg := context.Background()
 	consoleURL := s.cfg.consoleURL()
+	if s.oldID != "" {
+		// 別の場所で借り直した後、前のインスタンスの破棄を確かめられていない。
+		s.say("起動の遅かったインスタンス %s を破棄します", s.oldID)
+		if s.destroyVerified(bg, s.oldID) {
+			s.say("破棄を確認しました")
+		} else {
+			s.say("【警告】破棄を確認できませんでした。必ず確認してください: %s", consoleURL)
+		}
+	}
 	switch {
 	case s.ownID != "" && s.ownKind == "refused":
 		// 再開を断られたインスタンス。再開の要求が順番待ちとして残っているので、停止ではなく破棄する。
@@ -951,8 +1093,10 @@ func (s *starter) cleanup() {
 		} else {
 			s.say("【警告】破棄を確認できませんでした。必ず確認してください: %s", consoleURL)
 		}
-	case s.createPending:
-		// 借りる要求の結果が分からないまま終わる。少し待ってから、できていれば破棄する。
+	}
+	// 借りる要求の結果が分からないまま終わる(借り直しの要求では、いまのインスタンスを上で破棄した後にここへ来る)。
+	if s.createPending {
+		// 少し待ってから、できていれば破棄する。
 		s.say("借りる要求の結果を確認できていません。残っていれば破棄します")
 		sleepCtx(bg, s.cfg.wait(15*time.Second))
 		ok := false
@@ -1254,7 +1398,23 @@ func (s *starter) markVerified() {
 // 失敗の種類を failKind に入れる。
 func (s *starter) prepare(id string, limitSec int, fresh bool) bool {
 	s.failKind = "machine"
-	host, port, ok := s.waitRunning(id, s.cfg.wait(time.Duration(limitSec)*time.Second))
+	limit := s.cfg.wait(time.Duration(limitSec) * time.Second)
+	head := s.boot
+	s.boot = bootHead{}
+	var host string
+	var port int
+	ok := false
+	if head.id == id && head.up {
+		host, port, ok = head.host, head.port, true // 起動は確かめてある。接続先もそのときのものを使う
+	} else {
+		if head.id == id {
+			limit -= time.Since(head.since) // すでに待った分を、上限から引く
+			if once := s.cfg.wait(10 * time.Second); limit < once {
+				limit = once // 上限を過ぎていても、1 回は状態を確かめてから見切る
+			}
+		}
+		host, port, ok = s.waitRunning(id, limit)
+	}
 	if !ok {
 		s.say("起動を確認できませんでした")
 		return false

@@ -78,6 +78,12 @@ These estimates cover the time from when you click **Start** until LizzieYzy ope
 
 When you rent a new instance on RunPod, the log pane displays `Waiting for instance … to start (takes about 20 seconds to 1 minute)`.
 
+On RunPod, instance startup (until RunPod assigns an SSH endpoint) usually takes a few seconds. In rare cases, it takes 2 minutes or more.
+
+If startup takes at least 15 seconds (the default value of `SLOW_BOOT_SEC`), katago-gaas keeps the current instance and tries to rent a replacement with the same GPU model in another location (data center). If it succeeds, it destroys the slow instance and continues setup on the replacement. **Both instances run for a few seconds at the same time, and you pay for both during that time.**
+
+If no other location has an available GPU or katago-gaas cannot retrieve the list of locations, it continues waiting for the current instance to start. It rents at most 2 replacements per startup. Even if the third instance is slow, katago-gaas waits up to the limit set by `BOOT_TIMEOUT_SEC`.
+
 When katago-gaas had to set up KataGo again on resume on RunPod, it took about 30 seconds to confirm startup.
 
 After LizzieYzy opens, KataGo takes about another 10 seconds to load the model.
@@ -214,6 +220,12 @@ These rates were checked on Secure Cloud.
 Volume charges while stopped were $0.20 per GB per month. A 10 GB volume cost $2.00 per month.
 
 ### Measured startup times
+
+**RunPod (December 27 and 30, 2026)**
+
+Of 6 rentals made after a rejected resume request, 5 had startup wait times of 3–7 seconds and 1 had a startup wait time of 140 seconds. The instance with the 140-second wait took 2 minutes and 40 seconds to become ready.
+
+For 4 consecutive rentals on December 30, startup wait times were 2–6 seconds.
 
 **vast.ai (December 27, 2026)**
 

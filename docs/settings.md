@@ -143,13 +143,14 @@ For details, see [Search criteria for new rentals](internals-renting.md#search-c
 
 ## Configure automatic stops and timeouts
 
-Both providers share these settings.
+Both providers share these settings except for `SLOW_BOOT_SEC`.
 
 | Setting | Default value | Description |
 |---|---|---|
 | `IDLE_LIMIT_MIN` | `30` | Minutes of very low GPU utilization before an automatic stop |
 | `MAX_HOURS` | `6` | Maximum time in hours from startup to an automatic stop |
 | `BOOT_TIMEOUT_SEC` | `420` | Maximum time in seconds to wait for startup, including startup of a newly rented instance |
+| `SLOW_BOOT_SEC` | `0` on vast.ai, `15` on RunPod | Seconds to wait for a newly rented instance to start before trying to rent a replacement with the same GPU model in another location (data center) |
 | `RESUME_TIMEOUT_SEC` | `120` | Maximum time in seconds to wait for an instance to enter the running state after the provider accepts a resume request |
 
 katago-gaas configures the 2 automatic stop settings when you rent a new instance. When you resume a stopped instance, it continues to use the settings from the time of rental.
@@ -158,6 +159,8 @@ To apply changes, destroy the current instance and rent a new one.
 
 The startup timeout does not include the time needed to connect over SSH or set up KataGo.
 
+- On RunPod, setting `SLOW_BOOT_SEC` to `0` or to a value greater than or equal to `BOOT_TIMEOUT_SEC` disables replacement rentals for slow startup.
+- On vast.ai, katago-gaas ignores `SLOW_BOOT_SEC` even if you specify a value.
 - If the provider rejects a resume request because no GPUs are available, katago-gaas skips the `RESUME_TIMEOUT_SEC` wait on either provider. On vast.ai, it destroys the instance immediately, regardless of the spare instance setting.
 - If the provider accepts the resume request but the instance does not enter the running state, katago-gaas waits up to 120 seconds by default. If it cannot confirm startup, it destroys the instance and proceeds to resume a spare instance or rent a replacement.
 
@@ -213,7 +216,7 @@ If you specify `KATAGO_IMAGE`, katago-gaas uses that image even when you switch 
 - Enter one setting per line in the format `NAME=value`.
 - katago-gaas skips blank lines and lines that start with `#` or `;`.
 - For rates, use standard ASCII digits and a decimal point, as in `0.25`.
-- For sizes and times, use positive integers with 1–6 digits.
+- For sizes and times, use positive integers with 1–6 digits. `SLOW_BOOT_SEC` also accepts `0`.
 - katago-gaas uses the default value for any setting that is missing or has an empty value.
 - Save the file in UTF-8 encoding (the default in Notepad).
 - If an environment variable has the same name as a setting, the environment variable takes precedence.

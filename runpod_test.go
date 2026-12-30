@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,6 +44,7 @@ type mockPod struct {
 	refuse   int  // 0 以外なら、この Pod の起動の要求をこの状態コードで断る
 
 	cost float64 // 0 以外なら、一覧に載せる 1 時間あたりの料金
+	dc   string  // 空でなければ、応答に入れるデータセンター
 }
 
 type mockRunPod struct {
@@ -71,6 +73,15 @@ type mockRunPod struct {
 	catalogEdit func(gpus map[string]map[string]any)
 	onCreate    func(id string, port int) // Pod を借りる要求を受け付けたときに呼ぶ(起動時の準備の代わり)
 	onDelete    func(id string)           // Pod を破棄する要求を受け付けたときに呼ぶ
+
+	newDC      string   // 場所を指定しない借りる要求で割り当てるデータセンター
+	dcFree     []string // 場所を指定した借りる要求で、空きのあるデータセンター(先頭から割り当てる)
+	newSSHWait []int    // 新しく借りた Pod ごとの、接続先が現れるまでの個別取得の回数(指定の無い分は 1。負の数は「現れない」)
+	elsewhere  scripted // status が 0 以外なら、場所を指定した借りる要求にこの応答を返す
+	lostCreate int      // 0 以外なら、この番目の借りる要求は受け付けるが、応答を返さずに接続を切る
+	showLimit  int      // 0 以外なら、個別取得に答えるのはこの回数まで(その後は 500)
+	shows      int      // 個別取得に答えた回数
+	onPlaces   func()   // 場所の一覧に答える直前に呼ぶ
 }
 
 func newMockRunPod(t *testing.T) *mockRunPod {
@@ -81,6 +92,8 @@ func newMockRunPod(t *testing.T) *mockRunPod {
 		forbid:      map[string]bool{},
 		force:       map[string]scripted{},
 		staleUptime: 3600,
+		newDC:       "EUR-IS-1",
+		dcFree:      []string{"EU-RO-1", "US-IL-1"},
 	}
 	m.srv = httptest.NewServer(http.HandlerFunc(m.serve))
 	t.Cleanup(m.srv.Close)
@@ -195,6 +208,9 @@ func (p *mockPod) set(o map[string]any) map[string]any {
 	if p.cost > 0 {
 		o["cost"] = p.cost
 	}
+	if p.dc != "" {
+		o["dataCenterId"] = p.dc
+	}
 	if p.status != "RUNNING" {
 		o["actions"] = rpFixtureActionsExited
 	}
@@ -297,6 +313,8 @@ func (m *mockRunPod) handle(r *http.Request, body []byte) (status int, reply []b
 		op = "create"
 	case path == "/v2/catalog/gpus" && r.Method == http.MethodGet:
 		op = "catalog"
+	case path == "/v2/catalog/datacenters" && r.Method == http.MethodGet:
+		op = "datacenters"
 	case path == "/v2/billing/balance" && r.Method == http.MethodGet:
 		op = "balance"
 	case isPod && isAction && r.Method == http.MethodPost:
@@ -335,6 +353,11 @@ func (m *mockRunPod) handle(r *http.Request, body []byte) (status int, reply []b
 			m.catalogEdit(byName)
 		}
 		return 200, marshalReply(m.t, doc), false
+	case "datacenters":
+		if m.onPlaces != nil {
+			m.onPlaces()
+		}
+		return 200, readTestdata(m.t, "runpod_catalog_datacenters.json"), false
 	case "balance":
 		return 200, readTestdata(m.t, "runpod_balance.json"), false
 	case "create":
@@ -346,19 +369,42 @@ func (m *mockRunPod) handle(r *http.Request, body []byte) (status int, reply []b
 			GPU  struct {
 				ID string `json:"id"`
 			} `json:"gpu"`
+			DataCenterIDs []string `json:"dataCenterIds"`
 		}
 		if err := json.Unmarshal(body, &req); err != nil {
 			m.t.Error(err)
+		}
+		dc := m.newDC
+		if len(req.DataCenterIDs) > 0 {
+			// 場所を指定した要求は、そのどこにも空きが無ければ断る(本物と同じ)。
+			if m.elsewhere.status != 0 {
+				return m.elsewhere.status, []byte(m.elsewhere.body), false
+			}
+			dc = ""
+			for _, free := range m.dcFree {
+				if dc == "" && slices.Contains(req.DataCenterIDs, free) {
+					dc = free
+				}
+			}
+			if dc == "" {
+				return 400, readTestdata(m.t, "runpod_error_no_instances.json"), false
+			}
 		}
 		m.seq++
 		m.newNo++
 		p := &mockPod{
 			id: "podnew00" + strconv.Itoa(m.newNo), name: req.Name, status: "RUNNING", gpu: req.GPU.ID,
-			host: rpOtherHost, port: 22000 + m.seq, started: time.Now(), sshWait: 1, noSSH: m.noSSH,
+			host: rpOtherHost, port: 22000 + m.seq, started: time.Now(), sshWait: 1, noSSH: m.noSSH, dc: dc,
+		}
+		if n := m.newNo - 1; n < len(m.newSSHWait) {
+			p.sshWait, p.noSSH = m.newSSHWait[n], p.noSSH || m.newSSHWait[n] < 0
 		}
 		m.pods[p.id] = p
 		if m.onCreate != nil {
 			m.onCreate(p.id, p.port)
+		}
+		if m.lostCreate == m.newNo {
+			return 0, nil, true
 		}
 		return 201, marshalReply(m.t, p.set(rpFixture(m.t, "runpod_create.json"))), false
 	}
@@ -369,6 +415,10 @@ func (m *mockRunPod) handle(r *http.Request, body []byte) (status int, reply []b
 	}
 	switch op {
 	case "show":
+		if m.showLimit != 0 && m.shows >= m.showLimit {
+			return 500, rpErrorBody(m.t, 500), false
+		}
+		m.shows++
 		return 200, m.renderShow(p), false
 	case "delete":
 		if m.onDelete != nil {
@@ -433,6 +483,7 @@ func newRunPodEnv(t *testing.T) *rpEnv {
 	c.MaxPrice = "1.00"
 	c.GPU = "RTX 4090"
 	c.GPUNames = []string{"RTX 4090"}
+	c.SlowBootSec = svcRunPod.SlowBootSec
 	c.KnownHosts = filepath.Join(e.dir, "ssh", "known_hosts_katago_gaas"+svcRunPod.Suffix)
 	e.writeFile(c.KeyFile+".pub", rpPublicKey+" test\n")
 	e.api = nil

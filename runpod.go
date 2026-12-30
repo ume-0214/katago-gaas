@@ -355,13 +355,76 @@ func (r *RunPod) whyNoOffers() string {
 // はっきり断られたと言えるのは、応答が JSON として読めて HTTP 4xx のときだけ。
 // 通信の失敗・5xx・読めない応答は「分からない」(借りられているかもしれない)とする。
 func (r *RunPod) Create(ctx context.Context, timeout time.Duration, offerID, boot string) (verdict, id, raw string) {
+	verdict, id, _, raw = r.create(ctx, timeout, offerID, boot, nil)
+	return verdict, id, raw
+}
+
+// reDataCenter はデータセンターの ID の形(例: "EUR-IS-1")。
+var reDataCenter = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,31}$`)
+
+// CreateElsewhere は Create と同じ要求を、avoid のデータセンターを除いて出す。where は借りられた場所。
+// 場所を指定した要求は、そのどこにも空きが無ければ断られる(ほかの場所に回されない。2026 年 12 月の実測)。
+// ctx が取り消されたら、借りる要求を出す前ならそこで止める(createRefused)。出した後は、取り消されても結果を待つ。
+func (r *RunPod) CreateElsewhere(ctx context.Context, timeout time.Duration, offerID, boot string, avoid []string) (verdict, id, where, raw string) {
+	all, err := r.dataCenters(ctx, timeout)
+	if err != nil {
+		return createRefused, "", "", err.Error() // 要求は出していない
+	}
+	if err := ctx.Err(); err != nil {
+		return createRefused, "", "", err.Error() // 要求は出していない
+	}
+	skip := map[string]bool{}
+	for _, a := range avoid {
+		skip[a] = true
+	}
+	var dcs []string
+	for _, d := range all {
+		if !skip[d] {
+			dcs = append(dcs, d)
+		}
+	}
+	if len(dcs) == 0 {
+		return createRefused, "", "", tr("ほかに借りられる場所がありません")
+	}
+	return r.create(context.WithoutCancel(ctx), timeout, offerID, boot, dcs)
+}
+
+// dataCenters はデータセンターの ID の一覧を返す。
+func (r *RunPod) dataCenters(ctx context.Context, timeout time.Duration) ([]string, error) {
+	st, data, _, err := r.call(ctx, timeout, http.MethodGet, "/v2/catalog/datacenters", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	if st != http.StatusOK {
+		return nil, errf("場所の一覧の取得に失敗しました (HTTP %d)", st)
+	}
+	var res struct {
+		DataCenters *[]struct {
+			ID string `json:"id"`
+		} `json:"dataCenters"`
+	}
+	if err := json.Unmarshal(data, &res); err != nil || res.DataCenters == nil {
+		return nil, errors.New(tr("場所の一覧の応答が想定と違います"))
+	}
+	var ids []string
+	for _, d := range *res.DataCenters {
+		if reDataCenter.MatchString(d.ID) { // 想定していない形の ID は、借りる要求に入れない
+			ids = append(ids, d.ID)
+		}
+	}
+	sort.Strings(ids)
+	return ids, nil
+}
+
+// create は借りる要求を出す。dcs が空でなければ、借りる場所をそのデータセンターに限る。
+func (r *RunPod) create(ctx context.Context, timeout time.Duration, offerID, boot string, dcs []string) (verdict, id, where, raw string) {
 	c := r.cfg
 	if !rePodGPU.MatchString(offerID) {
-		return createRefused, "", trf("GPU の種類の ID が正しくありません: %s", offerID)
+		return createRefused, "", "", trf("GPU の種類の ID が正しくありません: %s", offerID)
 	}
 	pub, err := readPublicKey(c.KeyFile + ".pub")
 	if err != nil {
-		return createRefused, "", err.Error() // 要求は出していない
+		return createRefused, "", "", err.Error() // 要求は出していない
 	}
 	body := map[string]any{
 		"name":   c.Label,
@@ -374,22 +437,26 @@ func (r *RunPod) Create(ctx context.Context, timeout time.Duration, offerID, boo
 		"env":    map[string]string{"PUBLIC_KEY": pub + " katago-gaas"},
 		"cmd":    []string{"bash", "-c", boot + "\nexec /start.sh\n"},
 	}
+	if len(dcs) > 0 {
+		body["dataCenterIds"] = dcs
+	}
 	st, data, _, err := r.call(ctx, timeout, http.MethodPost, "/v2/pods", nil, body)
 	raw = rpSummary(st, data)
 	if err != nil {
-		return createUnknown, "", raw + " error: " + err.Error()
+		return createUnknown, "", "", raw + " error: " + err.Error()
 	}
 	var res struct {
-		ID string `json:"id"`
+		ID           string `json:"id"`
+		DataCenterID string `json:"dataCenterId"`
 	}
 	parsed := json.Unmarshal(data, &res) == nil && strings.HasPrefix(strings.TrimSpace(string(data)), "{")
 	switch {
 	case parsed && st >= 200 && st < 300 && rePodID.MatchString(res.ID):
-		return createOK, res.ID, raw
+		return createOK, res.ID, res.DataCenterID, raw
 	case parsed && st >= 400 && st < 500:
-		return createRefused, "", raw
+		return createRefused, "", "", raw
 	}
-	return createUnknown, "", raw
+	return createUnknown, "", "", raw
 }
 
 // Credit は残高(ドル)を返す。

@@ -1,0 +1,85 @@
+{
+  "dataCenters": [
+    {
+      "compliance": [
+        "GDPR",
+        "HIPAA"
+      ],
+      "globalNetwork": true,
+      "id": "EU-RO-1",
+      "name": "EU-RO-1",
+      "networkVolumePrice": {
+        "standardPerGbMonth": 0.09
+      },
+      "networkVolumeTypes": [
+        "STANDARD"
+      ],
+      "podDiskPrice": {
+        "containerDiskPerGbMonth": 0.1,
+        "volumeDiskRunningPerGbMonth": 0.1,
+        "volumeDiskStoppedPerGbMonth": 0.2
+      },
+      "region": "EUROPE"
+    },
+    {
+      "compliance": [
+        "GDPR",
+        "ISO_IEC_27001",
+        "ISO_14001",
+        "HIPAA"
+      ],
+      "globalNetwork": false,
+      "id": "EUR-IS-1",
+      "name": "EUR-IS-1",
+      "networkVolumePrice": {
+        "standardPerGbMonth": 0.09
+      },
+      "networkVolumeTypes": [
+        "STANDARD"
+      ],
+      "podDiskPrice": {
+        "containerDiskPerGbMonth": 0.1,
+        "volumeDiskRunningPerGbMonth": 0.1,
+        "volumeDiskStoppedPerGbMonth": 0.2
+      },
+      "region": "EUROPE"
+    },
+    {
+      "compliance": [],
+      "globalNetwork": true,
+      "id": "US-IL-1",
+      "name": "US-IL-1",
+      "networkVolumePrice": {},
+      "networkVolumeTypes": [],
+      "podDiskPrice": {
+        "containerDiskPerGbMonth": 0.1,
+        "volumeDiskRunningPerGbMonth": 0.1,
+        "volumeDiskStoppedPerGbMonth": 0.2
+      },
+      "region": "NORTH_AMERICA"
+    },
+    {
+      "compliance": [
+        "GDPR",
+        "ISO_IEC_27001",
+        "SOC_2_TYPE_2",
+        "HIPAA"
+      ],
+      "globalNetwork": true,
+      "id": "US-TX-3",
+      "name": "US-TX-3",
+      "networkVolumePrice": {
+        "standardPerGbMonth": 0.09
+      },
+      "networkVolumeTypes": [
+        "STANDARD"
+      ],
+      "podDiskPrice": {
+        "containerDiskPerGbMonth": 0.1,
+        "volumeDiskRunningPerGbMonth": 0.1,
+        "volumeDiskStoppedPerGbMonth": 0.2
+      },
+      "region": "NORTH_AMERICA"
+    }
+  ]
+}

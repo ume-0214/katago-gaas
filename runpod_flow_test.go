@@ -290,8 +290,12 @@ func TestRunPodStartNeverGetsSSH(t *testing.T) {
 	e := newRunPodEnv(t)
 	e.rp.noSSH = true
 	e.cfg.BootTimeoutSec = 60
+	e.cfg.SlowBootSec = 0 // 起動が遅くても借り直さない設定
 	wantRC(t, e.app.start(bg), 1)
 	e.wantCreateCount(1)
+	if n := e.rp.count("GET", "/v2/catalog/datacenters"); n != 0 {
+		t.Errorf("場所の一覧を %d 回取得しています", n)
+	}
 	e.wantOutput("起動を確認できませんでした")
 	if e.rp.podCount() != 0 {
 		t.Errorf("Pod が残っています: %d", e.rp.podCount())

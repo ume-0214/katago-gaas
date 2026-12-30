@@ -120,6 +120,19 @@ The following table lists the main fields sent to RunPod.
 
 When the RunPod startup script finishes, execution continues with the image's original `/start.sh`.
 
+### What happens when a newly rented RunPod instance is slow to start
+
+`swapSlow` in `start.go` performs the following steps in order.
+
+1. It uses `bootedWithin` to wait for the instance to start (until RunPod assigns an SSH endpoint).
+2. If the instance still has not started after `SLOW_BOOT_SEC` seconds (15 by default), it keeps the current instance and calls `CreateElsewhere` in `runpod.go` to request a replacement with the same GPU model in another location (data center).
+3. If it rents a replacement, it destroys the slow instance and waits for the replacement to start.
+4. If the replacement is also slow, it tries to rent a replacement in another location once more. It rents at most 2 replacements per startup. Even if the third instance is slow, it waits up to the limit set by `BOOT_TIMEOUT_SEC`.
+
+If no other location has an available GPU or katago-gaas cannot retrieve the list of locations, it continues waiting for the current instance to start without renting a replacement.
+
+If a communication failure or similar issue leaves the replacement rental outcome unknown, katago-gaas cancels startup and tries to destroy the rented instances to avoid leaving 2 instances behind. As with other [unknown rental outcomes](#how-katago-gaas-handles-unknown-rental-outcomes), it keeps the rental request record.
+
 ## How katago-gaas handles unknown rental outcomes
 
 katago-gaas classifies the outcome of a GPU rental request into 3 categories.
@@ -129,6 +142,8 @@ katago-gaas classifies the outcome of a GPU rental request into 3 categories.
 | Success | HTTP 2xx with `success` set to `true` and a valid `new_contract` in the JSON response | HTTP 2xx with a valid `id` in the JSON response |
 | Rejection | HTTP 4xx with a response that parses as a JSON object, or HTTP 2xx with `success` set to `false` | HTTP 4xx with a response that parses as a JSON object |
 | Unknown | Communication failure, HTTP 5xx, an unreadable response, a response indicating success but missing an ID, or similar issues | Communication failure, HTTP 5xx, an unreadable response, a missing or invalid ID, or similar issues |
+
+When trying candidates for a new rental, katago-gaas takes the following actions.
 
 | Outcome | Next step |
 |---|---|
@@ -149,10 +164,14 @@ If the provider rejects a rental request or the outcome is unknown, katago-gaas 
 
 ### How katago-gaas checks whether a rental succeeded
 
+When trying a candidate for a new rental, katago-gaas takes the following steps in order.
+
 1. katago-gaas checks the instance list up to 6 times at intervals of about 10 seconds.
 2. If it finds an instance with the target label and an ID missing from `known`, it continues setup on that instance. The outcome remains unknown as long as only instances that existed before the request are visible.
 3. If it finds no such instance, it cancels the new rental process.
 4. During cleanup, it waits 15 seconds and tries to destroy only instances with the target label that did not exist before the request.
+
+When katago-gaas requests a replacement because a RunPod instance is slow to start, an unknown outcome causes it to cancel startup immediately and proceed to cleanup.
 
 ### How long katago-gaas keeps rental request records
 

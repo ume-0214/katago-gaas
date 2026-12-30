@@ -188,6 +188,8 @@ katago-gaas treats an SSH connection failure as a problem on the machine.
 | Type of failure | Action |
 |---|---|
 | katago-gaas identifies a problem on your PC, such as being unable to write the SSH configuration file | Cancels startup without renting a replacement instance. |
+| A newly rented RunPod instance is slow to start | Waits 15 seconds by default, then keeps the current instance while trying to [rent a replacement with the same GPU model in another location (data center)](internals-renting.md#what-happens-when-a-newly-rented-runpod-instance-is-slow-to-start). Destroys the slow instance if the rental succeeds. Continues waiting if no other location has an available GPU or the list of locations cannot be retrieved. |
+| The outcome of a replacement rental for a slow RunPod instance is unknown | Cancels startup and tries to destroy the rented instances to avoid leaving 2 instances behind. Keeps the rental request record. |
 | Cannot connect over SSH to a resumed instance | Confirms that the instance has been destroyed, then tries the next candidate if spare instances are enabled. Otherwise, rents a new instance. |
 | Cannot connect over SSH to a newly rented instance | Confirms that the instance has been destroyed, then tries the next candidate if available. |
 | Cannot connect over SSH to an instance that was already running | Cancels startup without renting a replacement instance. |

@@ -40,6 +40,10 @@ type service struct {
 	Spares       bool // 停止中のインスタンスを複数持てる(起動を断られたことがすぐ分かるので、別のインスタンスをすぐ試せる)
 	StartQueues  bool // 断られた起動の要求が順番待ちとして残り、GPU が空くとひとりでに起動する(断られたインスタンスは残さずに破棄する)
 
+	// 新しく借りたインスタンスの起動がこの秒数を超えたら、別の場所で借り直す(0 = しない)。既定値。
+	// 同じ GPU を別の場所で借りられるサービス(relocator)でだけ使う。
+	SlowBootSec int
+
 	ResumeHint  string // 再開にかかる時間の目安
 	BootHint    string // 新しく借りたときの起動にかかる時間の目安
 	NoOfferHint string // 候補が見つからなかったときの案内
@@ -107,6 +111,10 @@ var svcRunPod = &service{
 	BootPrep:     true,
 	Spares:       true,
 
+	// ふだんは数秒で起動するが、まれに 2 分以上掛かるマシンに当たる(2026 年 12 月の実測: 2〜7 秒が 10 回、140 秒が 1 回)。
+	// 見切りは、ふだんの最長(7 秒)の 2 倍ほどにしてある。
+	SlowBootSec: 15,
+
 	ResumeHint:  "10〜20 秒ほど",
 	BootHint:    "20 秒〜1分ほど",
 	NoOfferHint: "時間をおいて試すか、別の GPU を選んでください(料金が上限を超えているときは MAX_PRICE を上げてください)",
@@ -165,6 +173,15 @@ type Provider interface {
 type keyRegistrar interface {
 	ListSSHKeys(ctx context.Context, timeout time.Duration) ([]SSHKey, error)
 	AddSSHKey(ctx context.Context, timeout time.Duration, publicKey string) error
+}
+
+// relocator は、同じ GPU を別の場所(データセンター)で借りられるサービス。
+// 新しく借りたインスタンスの起動が遅いときに、別の場所で借り直すのに使う。
+type relocator interface {
+	// CreateElsewhere は Create と同じ要求を、avoid の場所を除いて出す。where は借りられた場所(分からなければ空)。
+	// avoid 以外に借りられる場所が無ければ、verdict は createRefused。
+	// ctx が取り消されたら、借りる要求を出す前ならそこで止める(createRefused)。出した後は結果を待つ。
+	CreateElsewhere(ctx context.Context, timeout time.Duration, offerID, boot string, avoid []string) (verdict, id, where, raw string)
 }
 
 // offerExplainer は、候補が見つからなかった理由を説明できるサービスの操作。

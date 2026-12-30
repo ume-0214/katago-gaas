@@ -31,6 +31,7 @@ type Config struct {
 	MaxHours           int    // 起動からこの時間で自動停止
 	BootTimeoutSec     int    // 新しく借りたときの起動待ちの上限
 	ResumeTimeoutSec   int    // 再開待ちの上限
+	SlowBootSec        int    // 新しく借りたインスタンスの起動がこれを超えたら、別の場所で借り直す(0 = しない)
 	UsageHoursPerMonth int    // 候補の順位付けに使う、月あたりの想定利用時間
 	GPUNames           []string
 	GPU                string // 画面で選んだ GPU の種類(gpuPresets の Name)
@@ -332,6 +333,15 @@ func loadConfigMode(defDir string, getenv func(string) string, lenient bool) (cf
 			v = it.def
 		}
 		*it.dst, _ = strconv.Atoi(v)
+	}
+	// 0 は「借り直さない」。
+	if v := get("SLOW_BOOT_SEC", strconv.Itoa(svc.SlowBootSec)); v == "0" || (rePosInt.MatchString(v) && len(v) <= 6) {
+		c.SlowBootSec, _ = strconv.Atoi(v)
+	} else {
+		if err := bad("%s は 0 以上の整数で指定してください: %s", "SLOW_BOOT_SEC", v); err != nil {
+			return nil, warns, err
+		}
+		c.SlowBootSec = svc.SlowBootSec
 	}
 	if c.DiskGB < svc.MinDiskGB {
 		c.DiskGB = svc.MinDiskGB // これより小さく頼んでも、割り当ても課金もこの容量になる(RunPod では借りられない)
