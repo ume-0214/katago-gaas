@@ -94,6 +94,8 @@ func TestSparesRefusedUsesOther(t *testing.T) {
 	e.addPod("pod4", rpGPU4090, "EXITED").refuse = 400
 	wantRC(t, e.app.start(bg), 0)
 	e.wantOutput("再開を断られました")
+	e.wantOutput("応答: HTTP 400")
+	e.wantOutput("There are not enough free GPUs on the host machine to start this pod.")
 	e.wantOutput("準備完了(再開): RTX 3090")
 	e.wantOutput("選んでいる GPU(RTX 4090)とは違う種類")
 	e.wantOneRunning("pod3")
@@ -200,13 +202,19 @@ func TestSparesRentFailsFallsBack(t *testing.T) {
 		e.wantOutput("準備完了(再開): RTX 4090")
 		e.wantOneRunning("pod4")
 		e.wantCreateCount(0)
+		// 試せる停止中のインスタンスがあるので、探し直さずにそちらへ進む。
+		if n := e.rp.count("GET", "/v2/catalog/gpus"); n != 1 {
+			t.Errorf("候補を %d 回探しています, want 1", n)
+		}
+		e.noOutput("もう一度探します")
 	})
 	t.Run("借りる要求を断られた", func(t *testing.T) {
 		e := newSpareEnv(t)
 		e.rp.force["create"] = scripted{400, string(readTestdata(t, "runpod_error_no_instances.json"))}
 		e.addPod("pod3", rpGPU3090, "EXITED")
 		wantRC(t, e.app.start(bg), 0)
-		e.wantCreateCount(1)
+		e.wantCreateCount(1) // 試せる停止中のインスタンスがあるので、探し直さずにそちらへ進む
+		e.noOutput("もう一度探します")
 		e.wantOneRunning("pod3")
 		if _, ok := e.app.pendingLeft(time.Now()); ok {
 			t.Error("借りる要求の記録が残っています")

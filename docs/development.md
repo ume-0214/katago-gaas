@@ -59,6 +59,7 @@ This also requires Python 3 and the build tool `github.com/akavel/rsrc@v0.10.2`.
 | `remote/remote_boot_prep.sh` | Appended to both providers' startup scripts to begin KataGo setup and the test run early |
 | `runpod_test.go` | Mock RunPod API and tests for API calls |
 | `runpod_flow_test.go` | Tests for startup, resume, stop, destroy, settings, and other RunPod operations |
+| `rentretry_test.go` | Tests for repeating the search when no GPUs are available to rent and displaying the response to a rejected resume request |
 | `slowboot_test.go` | Tests for replacement rentals and cleanup when a RunPod instance is slow to start |
 | `spares_test.go` | Tests for startup with spare instances enabled, destruction by ID, and rental request records |
 | `spares_vast_test.go` | Tests for rejected resume requests and the use of spare instances on vast.ai |
@@ -114,17 +115,24 @@ Most operations that involve starting and closing LizzieYzy were tested with a p
 | Start, stop, and destroy | vast.ai | RunPod |
 |---|---|---|
 | Rent a new instance and complete setup | Tested | Tested |
+| Automatically repeat the search and rent an instance after the initial search reports no available GPUs | Not applicable | Tested (the first retry succeeded, and setup took 31 seconds from clicking **Start**) |
 | Simulate slow startup and rent up to 2 replacements, each on a different machine in another location (data center) | Not applicable | Tested |
 | Complete setup on a replacement and verify that no instances remain after exit | Not applicable | Tested with a test executable that treats the first instance as slow to start |
-| Encounter a genuinely slow machine and rent a replacement after waiting 15 seconds | Not applicable | Untested (automated tests only) |
+| Encounter a genuinely slow machine and rent a replacement after waiting 15 seconds | Not applicable | Tested twice in regular use. In both cases, setup finished on a replacement in another location. |
 | Resume a stopped instance | Tested | Tested |
 | Verify that the SSH host key fingerprint stays the same after resume | Untested | Tested |
-| Automatically destroy the instance and rent a replacement instance if the instance cannot resume | Tested when katago-gaas waits for startup before renting a replacement instance. Renting a replacement immediately after a rejected resume request is untested. | Tested |
+| Automatically destroy the instance and rent a replacement instance if the instance cannot resume | Tested when katago-gaas waits for startup before renting a replacement instance. Renting a replacement immediately after a rejected resume request is untested. | Tested, including renting a replacement immediately after a rejected resume request |
 | Click **Stop** to stop the instance | Tested during analysis | Tested |
 | Close the katago-gaas window during analysis and verify that the instance stops and katago-gaas exits automatically | Tested | Untested |
 | Click **Destroy** to destroy the instance | Tested | Tested |
 
-Replacement rentals under simulated slow startup conditions were tested on actual RunPod hardware on December 30, 2026.
+Replacement rentals under simulated slow startup conditions were tested on actual RunPod hardware on December 30, 2026. On the same day, 2 instances in regular use had still not started after 15 seconds, and katago-gaas rented replacements in another location.
+
+During testing with an RTX 4090 on RunPod on December 30, the GPU catalog alternated between reporting no availability and reporting availability at intervals of about 6 seconds. In one case, RunPod rejected a rental request immediately after reporting availability, and a manual retry 12 seconds later succeeded. The automatic search retry after the catalog reported no availability was tested on actual hardware.
+
+On the same day, an RTX 4090 instance on Secure Cloud resumed 30 seconds after it was stopped and started in 3 seconds. RunPod rejected resume requests after 2 minutes and 4 minutes. The test repeated each rejected request every 30 seconds. In the 2-minute case, RunPod accepted 1 request 2 and a half minutes after the rejection. In the 4-minute case, it rejected all 6 requests over the next 3 minutes. Every rejection returned HTTP 400 and reported that the host did not have enough free GPUs.
+
+In regular use on December 27 and 30, the interval between stopping an instance and the next startup was 4–60 minutes. RunPod rejected all 11 resume requests. In 10 cases, katago-gaas automatically rented a replacement and finished setup. In the remaining case, RunPod also rejected the rental request because no GPUs were available, and clicking **Start** again succeeded. The timings are recorded in [Costs and billing risks](billing.md).
 
 | Switching GPUs or providers | vast.ai | RunPod |
 |---|---|---|
@@ -195,7 +203,7 @@ The following behavior has not been tested on actual hardware.
 - Cleanup starts when you press Ctrl+C while `session` is running.
 - A destroy operation with specified IDs overlaps with another operation.
 - The outcome of a GPU rental request is unknown.
-- A newly rented RunPod instance has not started after 15 seconds, and katago-gaas rents a replacement in another location.
+- katago-gaas finds a candidate on RunPod and automatically repeats the search when RunPod rejects the rental request with HTTP 400 because no GPUs are available.
 - The outcome of a replacement rental for a slow RunPod instance is unknown.
 - After renting a replacement on RunPod, katago-gaas cannot confirm that the slow instance has been destroyed.
 - When vast.ai rejects a resume request for a spare instance, katago-gaas destroys that instance and resumes the next spare instance.

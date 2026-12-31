@@ -387,6 +387,7 @@ func (s *starter) run() int {
 					return 1
 				}
 				// GPU が他の利用者に使われていると再開できない。待たずに破棄して借り直す。
+				s.sayRefusal(startErr)
 				s.say("再開できませんでした(GPU が他の利用者に使われている可能性があります)。破棄して新しく借ります")
 				if !s.destroyVerified(bg, id) {
 					s.say("【警告】破棄を確認できませんでした。確認してください: %s", consoleURL)
@@ -418,18 +419,61 @@ func (s *starter) run() int {
 		}
 	}
 
-	rc, _ := s.rentNew()
+	rc, _ := s.rentNew(true)
 	return rc
 }
 
-// rentNew は新しく借りて準備する(月額の見込みが安い順に最大3件試す)。
+// rentRetryWait は、空きが無くて借りられなかったとき(候補が見つからなかったときと、借りる要求を断られたとき)に、
+// 探し直すまでの待ち時間。
+const rentRetryWait = 5 * time.Second
+
+// sayRefusal は、再開を断られたときの応答を表示する(断られた理由を、あとから記録で確かめられるように)。
+func (s *starter) sayRefusal(err error) {
+	if reply := refusalReply(err); reply != "" && s.cfg.svc().ShowRefusal {
+		s.say("  応答: %s", truncate(reply, 200))
+	}
+}
+
+// rentNew は新しく借りて準備する。
+// retry が true のときは、空きが無くて借りられなかったら、少し待って探し直す(サービスごとに決めた回数まで)。
+// すぐに試せるほかの手段が呼び出し側にあるときは false にする。
 // noGPU は、借りられる候補が無かったか、どの候補でも準備できなかったとき true(ほかの手段を試す余地がある)。
-func (s *starter) rentNew() (rc int, noGPU bool) {
+func (s *starter) rentNew(retry bool) (rc int, noGPU bool) {
+	retries := 0
+	if _, ok := s.api.(restocker); ok && retry {
+		retries = s.cfg.svc().RentRetries
+	}
+	for n := 0; ; n++ {
+		rc, noGPU, again := s.rentOnce(n >= retries)
+		if !again || n >= retries {
+			return rc, noGPU
+		}
+		if s.cancelled() {
+			return s.cancelRC(), false
+		}
+		s.say("%d 秒待って、もう一度探します(%d/%d 回目)", int(rentRetryWait/time.Second), n+1, retries)
+		if !s.snooze(rentRetryWait) {
+			return s.cancelRC(), false
+		}
+	}
+}
+
+// rentOnce は候補を 1 回探して、借りて準備する(月額の見込みが安い順に最大3件試す)。
+// again は、空きが無いという理由だけで何も借りられなかったとき true(少し待って探し直してよい)。
+// last は、これが最後の試みかどうか(探し直すときは、あきらめたときの案内を出さない)。
+func (s *starter) rentOnce(last bool) (rc int, noGPU, again bool) {
 	cfg := s.cfg
 	svc := cfg.svc()
 	consoleURL := cfg.consoleURL()
 	bg := context.Background()
-	end := func(rc int) (int, bool) { return rc, false }
+	end := func(rc int) (int, bool, bool) { return rc, false, false }
+	// soldOut は、直前の検索か借りる要求が、空きが無いという理由で終わったかどうか。
+	soldOut := func() bool {
+		r, ok := s.api.(restocker)
+		return ok && r.soldOut()
+	}
+	created := false // 借りられたものがある(使えずに破棄したものを含む)
+	noStock := false // 空きが無いという理由で、借りる要求を断られた
 
 	if s.cancelled() {
 		return end(s.cancelRC())
@@ -463,8 +507,11 @@ func (s *starter) rentNew() (rc int, noGPU bool) {
 		if ex, ok := s.api.(offerExplainer); ok && ex.whyNoOffers() != "" {
 			s.say("%s", ex.whyNoOffers())
 		}
+		if soldOut() && !last {
+			return 1, true, true
+		}
 		s.say("条件に合う GPU が見つかりませんでした。%s", tr(svc.NoOfferHint))
-		return 1, true
+		return 1, true, false
 	}
 	onstart, err := bootPayload(cfg)
 	if err != nil {
@@ -504,6 +551,7 @@ func (s *starter) rentNew() (rc int, noGPU bool) {
 			if svc.ShowRefusal {
 				s.say("  応答: %s", truncate(raw, 200))
 			}
+			noStock = noStock || soldOut()
 			s.say("借りられませんでした。次の候補を試します")
 			continue
 		case createUnknown:
@@ -538,6 +586,7 @@ func (s *starter) rentNew() (rc int, noGPU bool) {
 		default:
 			s.ownID, s.ownKind = id, "new"
 		}
+		created = true
 		s.createPending = false
 		s.clearPending() // どのインスタンスか分かったので、以後は ID で後始末できる
 		s.setActive(s.ownID)
@@ -576,8 +625,11 @@ func (s *starter) rentNew() (rc int, noGPU bool) {
 		s.ownID, s.ownKind = "", ""
 	}
 
+	if noStock && !created && !last {
+		return 1, true, true
+	}
 	s.say("どの候補でも準備できませんでした")
-	return 1, true
+	return 1, true, false
 }
 
 // --- 起動の遅いインスタンスの借り直し ---
@@ -848,7 +900,8 @@ func (s *starter) runSpares(mine []Instance) int {
 	if len(own) > 0 {
 		s.say("停止中のインスタンスはどれも再開できなかったので、新しく借ります")
 	}
-	rc, noGPU := s.rentNew()
+	// 借りられなかったときに試せる停止中のインスタンスが残っているなら、探し直さずにそちらへ進む。
+	rc, noGPU := s.rentNew(tried || len(others) == 0)
 	if rc == 0 {
 		// 新しく借りられたので、再開を断られたインスタンスのうち、借りたのと同じ種類の GPU のものは破棄する
 		// (同じ GPU を 2 台持たない。種類の違うものは残す)。
@@ -954,6 +1007,7 @@ func (s *starter) resumeSpare(c Instance) int {
 		// 断られた要求は順番待ちとして残り、GPU が空くとひとりでに起動する(誰も使っていないのに課金が始まる)。
 		// 順番待ちを取り消せることを確かめられていないので、このインスタンスは残さずに破棄する。
 		s.ownKind = "refused" // 破棄を確認できずに終わるときは、後始末でもう一度破棄する
+		s.sayRefusal(startErr)
 		s.say("再開を断られました(GPU がほかの利用者に使われています)。%s では、断られた再開が後からひとりでに始まるので、このインスタンスは破棄します", svc.Name)
 		if !s.destroyVerified(bg, id) {
 			s.say("【警告】破棄を確認できませんでした。確認してください: %s", cfg.consoleURL())
@@ -981,6 +1035,7 @@ func (s *starter) resumeSpare(c Instance) int {
 			}
 		}
 		s.ownID, s.ownKind = "", ""
+		s.sayRefusal(startErr)
 		s.say("再開を断られました(GPU がほかの利用者に使われています)。このインスタンスは停止中のまま残します")
 		return resumeRefused
 	}

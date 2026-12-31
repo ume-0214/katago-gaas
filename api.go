@@ -262,7 +262,7 @@ func (a *API) SetState(ctx context.Context, timeout time.Duration, id, state str
 		return err
 	}
 	if state == "running" && startQueued(data) {
-		return fmt.Errorf("%w: %s", errStartRefused, summarizeReply(st, data))
+		return &startRefusal{reply: summarizeReply(st, data)}
 	}
 	return successReply(st, data)
 }

@@ -74,7 +74,7 @@ These estimates cover the time from when you click **Start** until LizzieYzy ope
 |---|---:|---:|
 | Rent a new instance | About 1–5 minutes | About 20 seconds to 1 minute |
 | Successfully resume a stopped instance | Within 1 minute | About 10–20 seconds |
-| The provider rejects the resume request because no GPUs are available, and katago-gaas immediately destroys the instance and rents a replacement | Not measured on actual hardware | About 20–30 seconds, including destruction and rental of the replacement |
+| The provider rejects the resume request because no GPUs are available, and katago-gaas immediately destroys the instance and rents a replacement | Not measured on actual hardware | About 20–30 seconds, including destruction and rental of the replacement (about 50 seconds if slow startup requires another replacement in a different location) |
 
 When you rent a new instance on RunPod, the log pane displays `Waiting for instance … to start (takes about 20 seconds to 1 minute)`.
 
@@ -97,6 +97,8 @@ See [Measured startup times](#measured-startup-times) for actual measurements.
 ### Why the same GPU may be unavailable next time
 
 Stopping an instance does not reserve its GPU. Both providers immediately reject the resume request if another user is using that GPU.
+
+On RunPod, after an instance has been stopped for a few minutes, resume requests are often rejected because another user is using the GPU on the same host. katago-gaas automatically rents a replacement, so you do not need to do anything.
 
 | When the provider rejects a resume request because no GPUs are available | vast.ai | RunPod |
 |---|---|---|
@@ -222,6 +224,18 @@ Volume charges while stopped were $0.20 per GB per month. A 10 GB volume cost $2
 ### Measured startup times
 
 **RunPod (December 27 and 30, 2026)**
+
+On December 30, resume requests were tested at different intervals after stopping an RTX 4090 instance on Secure Cloud. After a rejection, the test repeated the resume request every 30 seconds.
+
+| Time from stop to resume request | Result |
+|---|---|
+| 30 seconds | The instance resumed and started in 3 seconds. |
+| 2 minutes | RunPod rejected the request. It accepted 1 request 2 and a half minutes after the rejection. |
+| 4 minutes | RunPod rejected the request. It also rejected all 6 requests over the next 3 minutes. |
+
+Every rejection returned HTTP 400 with the message `There are not enough free GPUs on the host machine to start this pod.`
+
+In regular use on December 27 and 30, the interval between stopping an instance and the next startup was 4–60 minutes. RunPod rejected all 11 resume requests for an RTX 4090 on Secure Cloud. In 10 cases, katago-gaas automatically rented a replacement and finished setup. Measured from clicking **Start**, 8 of them took 19–45 seconds. The other 2 hit a slow machine and took 52 seconds (with a replacement rented in another location) and 2 minutes 40 seconds (waiting for the same instance to start). In the remaining case, RunPod also rejected the rental request because no GPUs were available, and clicking **Start** again succeeded.
 
 Of 6 rentals made after a rejected resume request, 5 had startup wait times of 3–7 seconds and 1 had a startup wait time of 140 seconds. The instance with the 140-second wait took 2 minutes and 40 seconds to become ready.
 

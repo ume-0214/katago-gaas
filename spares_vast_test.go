@@ -115,6 +115,7 @@ func TestStartResumeRefusedRentsAtOnce(t *testing.T) {
 	e.wantState(firstNewID, "running/running")
 	e.wantCreates(rankedOfferIDs[0])
 	e.wantOutput("再開できませんでした")
+	e.noOutput("応答:") // vast.ai では、断ってきた応答を表示しない
 	e.wantNoQueued()
 	// 断られたインスタンスが起動するのを待たない。
 	if n := e.shows(1); n != 0 {

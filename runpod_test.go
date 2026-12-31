@@ -62,17 +62,18 @@ type mockRunPod struct {
 	forbid   map[string]bool     // 403 にする操作(list / catalog / balance / show / create / action / delete)
 	force    map[string]scripted // 操作ごとに、この応答を返す(状態は変えない)
 
-	pageSize    int     // 0 以外なら一覧をこの件数ごとのページに分ける
-	createDrop  bool    // 借りる要求の接続を切る
-	startStatus int     // 0 以外なら起動の要求をこの状態コードで断る
-	stopNoop    bool    // 停止の要求に成功と返すが、止まらない
-	deleteNoop  bool    // 破棄の要求に成功と返すが、消さない
-	noSSH       bool    // 新しく借りた Pod に接続先がいつまでも現れない
-	staleGets   int     // 再開の後、この回数の個別取得には前回の接続先を返す
-	staleUptime float64 // そのときに返す稼働時間
-	catalogEdit func(gpus map[string]map[string]any)
-	onCreate    func(id string, port int) // Pod を借りる要求を受け付けたときに呼ぶ(起動時の準備の代わり)
-	onDelete    func(id string)           // Pod を破棄する要求を受け付けたときに呼ぶ
+	pageSize     int     // 0 以外なら一覧をこの件数ごとのページに分ける
+	createDrop   bool    // 借りる要求の接続を切る
+	createRefuse int     // 借りる要求を、この回数だけ「空きが無い」と断る
+	startStatus  int     // 0 以外なら起動の要求をこの状態コードで断る
+	stopNoop     bool    // 停止の要求に成功と返すが、止まらない
+	deleteNoop   bool    // 破棄の要求に成功と返すが、消さない
+	noSSH        bool    // 新しく借りた Pod に接続先がいつまでも現れない
+	staleGets    int     // 再開の後、この回数の個別取得には前回の接続先を返す
+	staleUptime  float64 // そのときに返す稼働時間
+	catalogEdit  func(gpus map[string]map[string]any)
+	onCreate     func(id string, port int) // Pod を借りる要求を受け付けたときに呼ぶ(起動時の準備の代わり)
+	onDelete     func(id string)           // Pod を破棄する要求を受け付けたときに呼ぶ
 
 	newDC      string   // 場所を指定しない借りる要求で割り当てるデータセンター
 	dcFree     []string // 場所を指定した借りる要求で、空きのあるデータセンター(先頭から割り当てる)
@@ -82,6 +83,7 @@ type mockRunPod struct {
 	showLimit  int      // 0 以外なら、個別取得に答えるのはこの回数まで(その後は 500)
 	shows      int      // 個別取得に答えた回数
 	onPlaces   func()   // 場所の一覧に答える直前に呼ぶ
+	onRefuse   func()   // createRefuse で借りる要求を断る直前に呼ぶ
 }
 
 func newMockRunPod(t *testing.T) *mockRunPod {
@@ -363,6 +365,13 @@ func (m *mockRunPod) handle(r *http.Request, body []byte) (status int, reply []b
 	case "create":
 		if m.createDrop {
 			return 0, nil, true
+		}
+		if m.createRefuse > 0 {
+			m.createRefuse--
+			if m.onRefuse != nil {
+				m.onRefuse()
+			}
+			return 400, readTestdata(m.t, "runpod_error_no_instances.json"), false
 		}
 		var req struct {
 			Name string `json:"name"`

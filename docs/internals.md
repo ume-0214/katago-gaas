@@ -149,7 +149,7 @@ The instance status remains stopped, but the request remains queued. When a GPU 
 | The provider accepts the resume request, but the instance never reaches the running status | Waits for the time specified by `RESUME_TIMEOUT_SEC`. If it cannot confirm startup, it destroys the instance and rents a replacement instance. |
 | katago-gaas cannot confirm that the instance has been destroyed | Returns exit code 1 without renting a new instance. If the provider rejected the resume request, katago-gaas tries to destroy the instance again during cleanup. |
 
-On RunPod, even Secure Cloud may reject a resume request if another user takes the GPU on the same host while the instance is stopped.
+On RunPod, even on Secure Cloud, resume requests are often rejected after an instance has been stopped for a few minutes because another user is using the GPU on the same host. By default, katago-gaas automatically rents a replacement, so you do not need to do anything.
 
 katago-gaas handles responses to RunPod resume requests as follows.
 
@@ -159,6 +159,14 @@ katago-gaas handles responses to RunPod resume requests as follows.
 | HTTP 400 | By default, confirms that the instance has been destroyed and rents a new instance. With spare instances enabled, confirms that the instance has stopped, keeps it, and tries the next candidate. |
 | HTTP 402 | Treats the response as insufficient funds. Confirms that the instance has stopped and prompts you to add funds without renting a replacement instance. |
 | Communication failure or similar issue | Waits for startup and checks the result because the provider may have accepted the request. |
+
+When RunPod rejects a resume request with HTTP 400, katago-gaas displays the response in the log pane and writes it to the log file. The following example shows the response when the host had no free GPUs.
+
+```text
+  Response: HTTP 400 title="Bad Request" detail="There are not enough free GPUs on the host machine to start this pod." status=400
+```
+
+This line appears immediately before `Could not resume the instance. Another user may be using the GPU. Destroying the instance and renting a replacement.` With spare instances enabled, it appears immediately before `Resume request rejected because another user is using the GPU. Keeping this instance stopped.` This line does not appear on vast.ai.
 
 When katago-gaas rents a replacement instance, it repeats setup from the beginning, starting with KataGo and the model.
 

@@ -24,6 +24,7 @@ type RunPod struct {
 
 	mu       sync.Mutex
 	noOffers string // 直前の SearchOffers で候補が無かった理由
+	noStock  bool   // 直前の SearchOffers か借りる要求が、空きが無いという理由で終わった
 }
 
 func newRunPod(cfg *Config) *RunPod {
@@ -244,7 +245,7 @@ func (r *RunPod) SetState(ctx context.Context, timeout time.Duration, id, state 
 	st, data, _, err := r.call(ctx, timeout, http.MethodPost, "/v2/pods/"+id+"/action", nil, map[string]string{"action": action})
 	// 断られた理由は状態コードで分かるので、本文を読み切れなかったとき(err != nil)でも先に見分ける。
 	if action == "start" && st == http.StatusBadRequest {
-		return fmt.Errorf("%w: %s", errStartRefused, rpSummary(st, data))
+		return &startRefusal{reply: rpSummary(st, data)}
 	}
 	if action == "start" && st == http.StatusPaymentRequired {
 		return fmt.Errorf("%w: %s", errNoFunds, rpSummary(st, data))
@@ -278,6 +279,7 @@ func (r *RunPod) Destroy(ctx context.Context, timeout time.Duration, id string) 
 func (r *RunPod) SearchOffers(ctx context.Context, timeout time.Duration) ([]Offer, error) {
 	c := r.cfg
 	r.setNoOffers("")
+	r.setSoldOut(false)
 	st, data, _, err := r.call(ctx, timeout, http.MethodGet, "/v2/catalog/gpus", url.Values{"include": {"AVAILABILITY"}, "product": {"POD"}}, nil)
 	if err != nil {
 		return nil, err
@@ -308,6 +310,7 @@ func (r *RunPod) SearchOffers(ctx context.Context, timeout time.Duration) ([]Off
 	}
 	var offers []Offer
 	var why []string
+	full := false // 空きが無いだけで候補にならなかったものがある
 	for _, g := range *res.GPUs {
 		name := rpGPUName(g.ID)
 		if !c.matchesGPUName(name) && !c.matchesGPUName(g.Name) {
@@ -320,6 +323,7 @@ func (r *RunPod) SearchOffers(ctx context.Context, timeout time.Duration) ([]Off
 			why = append(why, trf("%s は RunPod の Secure Cloud では提供されていません", name))
 		case strings.EqualFold(g.Availability, "NONE"):
 			why = append(why, trf("%s は、いま RunPod の Secure Cloud に空きがありません", name))
+			full = full || g.Price.Secure <= max+1e-9
 		case g.Price.Secure > max+1e-9:
 			why = append(why, trf("%s の料金 $%.2f/時 が、上限 $%s/時 を超えています", name, g.Price.Secure, c.MaxPrice))
 		default:
@@ -329,6 +333,7 @@ func (r *RunPod) SearchOffers(ctx context.Context, timeout time.Duration) ([]Off
 	sort.SliceStable(offers, func(i, j int) bool { return offers[i].DphTotal < offers[j].DphTotal })
 	if len(offers) == 0 {
 		r.setNoOffers(strings.Join(why, tr("。")))
+		r.setSoldOut(full)
 	}
 	return offers, nil
 }
@@ -346,6 +351,18 @@ func (r *RunPod) whyNoOffers() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.noOffers
+}
+
+func (r *RunPod) setSoldOut(v bool) {
+	r.mu.Lock()
+	r.noStock = v
+	r.mu.Unlock()
+}
+
+func (r *RunPod) soldOut() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.noStock
 }
 
 // Create は GPU の種類 offerID の Pod を借りる要求を出す。raw は応答(記録用)。
@@ -419,6 +436,7 @@ func (r *RunPod) dataCenters(ctx context.Context, timeout time.Duration) ([]stri
 // create は借りる要求を出す。dcs が空でなければ、借りる場所をそのデータセンターに限る。
 func (r *RunPod) create(ctx context.Context, timeout time.Duration, offerID, boot string, dcs []string) (verdict, id, where, raw string) {
 	c := r.cfg
+	r.setSoldOut(false)
 	if !rePodGPU.MatchString(offerID) {
 		return createRefused, "", "", trf("GPU の種類の ID が正しくありません: %s", offerID)
 	}
@@ -454,6 +472,8 @@ func (r *RunPod) create(ctx context.Context, timeout time.Duration, offerID, boo
 	case parsed && st >= 200 && st < 300 && rePodID.MatchString(res.ID):
 		return createOK, res.ID, res.DataCenterID, raw
 	case parsed && st >= 400 && st < 500:
+		// 空きが無いときは HTTP 400 で断られる(API キーや要求の中身の問題は、別の状態コードになる)。
+		r.setSoldOut(st == http.StatusBadRequest)
 		return createRefused, "", "", raw
 	}
 	return createUnknown, "", "", raw

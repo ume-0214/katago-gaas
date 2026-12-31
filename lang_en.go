@@ -322,6 +322,7 @@ var enText = map[string]string{
 	"記録を書き込めないため、借り直さずに起動を待ちます: %s":                                            "Continuing to wait for startup without renting a replacement because the request record could not be saved: %s",
 	"別の場所では借りられなかったので、このまま起動を待ちます":                                             "Could not rent a replacement in another location. Continuing to wait for startup.",
 	"借り直せたか分からないので、中止します":                                                      "Replacement rental outcome unknown. Canceling.",
+	"%d 秒待って、もう一度探します(%d/%d 回目)":                                               "Waiting %d seconds, then searching again (retry %d of %d).",
 	"借り直しました(%s)。起動の遅いインスタンス %s を破棄します":                                        "Rented a replacement (%s). Destroying slow instance %s.",
 	"避けるマシンの記録に書き込めませんでした: %s":                                                 "Could not update the list of excluded machines: %s",
 	"【警告】インスタンス %s の破棄を確認できませんでした。確認してください: %s":                                "[WARNING] Could not confirm that instance %s was destroyed. Check the console: %s",

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 )
@@ -33,7 +34,7 @@ type service struct {
 	StorageCap   bool // ディスク料金の上限(MAX_STORAGE_PRICE)で候補を絞れる
 	RegisterKey  bool // SSH の公開鍵を、前もってアカウントに登録しておく必要がある
 	AddrChanges  bool // 再開のたびに SSH の接続先(ポート)が変わる
-	ShowRefusal  bool // 借りる要求が断られたとき、応答に入っている理由を表示する
+	ShowRefusal  bool // 借りる要求や再開の要求が断られたとき、応答に入っている理由を表示する
 	HostKeyAlias bool // SSH のホスト鍵を、接続先ではなくインスタンスの ID で覚える
 	BootPrep     bool // 新しく借りたインスタンスが、起動時に自分で KataGo の準備と試運転を始める
 	PackBoot     bool // 起動時のスクリプトの長さに上限があるので、短くまとめて渡す
@@ -43,6 +44,10 @@ type service struct {
 	// 新しく借りたインスタンスの起動がこの秒数を超えたら、別の場所で借り直す(0 = しない)。既定値。
 	// 同じ GPU を別の場所で借りられるサービス(relocator)でだけ使う。
 	SlowBootSec int
+
+	// 空きが無くて借りられなかったときに、少し待って探し直す回数(0 = しない)。
+	// 空きが短い間隔で切れたり戻ったりするサービス(restocker)でだけ使う。
+	RentRetries int
 
 	ResumeHint  string // 再開にかかる時間の目安
 	BootHint    string // 新しく借りたときの起動にかかる時間の目安
@@ -114,6 +119,11 @@ var svcRunPod = &service{
 	// ふだんは数秒で起動するが、まれに 2 分以上掛かるマシンに当たる(2026 年 12 月の実測: 2〜7 秒が 10 回、140 秒が 1 回)。
 	// 見切りは、ふだんの最長(7 秒)の 2 倍ほどにしてある。
 	SlowBootSec: 15,
+
+	// 空きの案内は数秒で「無い」と「ある」が入れ替わることがあり、空きがあると案内された直後の
+	// 借りる要求が「空きが無い」と断られることもある(2026 年 12 月の実測: 案内は 6 秒で入れ替わり、
+	// 断られた 12 秒後に同じ要求が通った)。
+	RentRetries: 3,
 
 	ResumeHint:  "10〜20 秒ほど",
 	BootHint:    "20 秒〜1分ほど",
@@ -190,6 +200,13 @@ type offerExplainer interface {
 	whyNoOffers() string
 }
 
+// restocker は、空きが短い間隔で切れたり戻ったりするサービスが実装する。
+type restocker interface {
+	// soldOut は、直前の SearchOffers か Create が「いまは空きが無い」という理由で終わったかどうか
+	// (少し待てば借りられることがある)。
+	soldOut() bool
+}
+
 var (
 	// errBadKey は「API キーが受け付けられなかった」ことを表す。
 	errBadKey error = msgErr("API キーが受け付けられませんでした")
@@ -200,6 +217,22 @@ var (
 	// errNoFunds は「残高が足りないので断られた」ことを表す。
 	errNoFunds error = msgErr("残高が足りません")
 )
+
+// startRefusal は、起動の要求を断られたときのエラー(errors.Is で errStartRefused に一致する)。
+// reply は、断ってきた応答の要約。
+type startRefusal struct{ reply string }
+
+func (e *startRefusal) Error() string { return errStartRefused.Error() + ": " + e.reply }
+func (e *startRefusal) Unwrap() error { return errStartRefused }
+
+// refusalReply は、err が起動を断られたことを表すときに、断ってきた応答の要約を返す(それ以外は "")。
+func refusalReply(err error) string {
+	var r *startRefusal
+	if errors.As(err, &r) {
+		return r.reply
+	}
+	return ""
+}
 
 // newProvider は、選んでいるサービスの API の呼び出しを作る。
 func newProvider(cfg *Config) Provider {

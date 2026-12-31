@@ -120,6 +120,32 @@ The following table lists the main fields sent to RunPod.
 
 When the RunPod startup script finishes, execution continues with the image's original `/start.sh`.
 
+### How katago-gaas repeats the search when no GPUs are available on RunPod
+
+If katago-gaas cannot rent any instance on RunPod in either of the following situations, it waits 5 seconds and searches for candidates again.
+
+- The selected GPU is within the maximum rate, but the search reports that none are available (`availability` is `NONE`).
+- The search finds a candidate, but RunPod rejects the rental request with HTTP 400. This is the response RunPod returns when no GPUs are available.
+
+katago-gaas repeats the search up to 3 times per startup. The log pane displays `Waiting 5 seconds, then searching again (retry 1 of 3).` Clicking **Stop** during the wait cancels the operation immediately. You cannot change the number of retries or the wait time in the settings.
+
+If katago-gaas still cannot rent an instance after 3 retries, it displays `No GPU matched your rental criteria.` followed by further guidance, or `Setup failed for all candidates.`, and exits.
+
+katago-gaas does not repeat the search in the following situations.
+
+- The rate exceeds the maximum or RunPod does not offer the selected GPU on Secure Cloud.
+- RunPod rejects the rental request for a reason other than availability, such as insufficient API key permissions.
+- katago-gaas has already rented at least 1 instance, including an instance it destroyed because it was unusable.
+- The rental outcome is unknown.
+
+If spare instances are enabled and a stopped instance has not yet been tried, katago-gaas tries to resume that instance instead of repeating the search.
+
+On vast.ai, katago-gaas does not repeat the search. It tries up to 3 candidates in order.
+
+Availability on RunPod can change within seconds. During testing with an RTX 4090 on December 30, 2026, the GPU catalog alternated between reporting no availability and reporting availability at intervals of about 6 seconds. In one case, RunPod rejected a rental request immediately after reporting availability, and a manual retry 12 seconds later succeeded.
+
+In a test on actual hardware, the catalog initially reported no availability, and the first automatic search retry succeeded. Setup took 31 seconds from clicking **Start**. Automatic search retries after a rejected rental request have been verified only in automated tests.
+
 ### What happens when a newly rented RunPod instance is slow to start
 
 `swapSlow` in `start.go` performs the following steps in order.

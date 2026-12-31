@@ -35,15 +35,19 @@ The following table shows where to go for each provider.
 
 ## What to do if you cannot rent a GPU
 
-If you see `No GPU matched your rental criteria.`, check the log pane for the reason.
+When no GPUs are available to rent on RunPod, katago-gaas automatically repeats the search up to 3 times per startup. If the log pane displays `Waiting 5 seconds, then searching again (retry 1 of 3).`, the first retry will begin in 5 seconds. Wait for the search to finish. You can click **Stop** during the wait to cancel immediately.
+
+If you see `No GPU matched your rental criteria.` or `Setup failed for all candidates.`, check the log pane for the reason.
 
 | Item | vast.ai | RunPod |
 |---|---|---|
-| Maximum rate | Check `MAX_PRICE` and `MAX_STORAGE_PRICE`. | Check `MAX_PRICE`. |
-| No GPUs are available | Wait a while or select a different GPU. | Wait for a GPU to become available on Secure Cloud or select a different GPU. |
-| The provider rejected the rental request | katago-gaas tries the next candidate if one is available. | Check the response in the log pane. |
+| Maximum rate | Check `MAX_PRICE` and `MAX_STORAGE_PRICE`. | Check `MAX_PRICE`. katago-gaas does not repeat the search if the rate exceeds the maximum. |
+| No GPUs are available | Wait a while or select a different GPU. | If the rate is within the maximum, katago-gaas automatically repeats the search. If you still cannot rent a GPU, wait a while or select a different GPU. |
+| The provider rejected the rental request | katago-gaas tries the next candidate if one is available. | Check the response in the log pane. If RunPod returns HTTP 400 because no GPUs are available and katago-gaas has not rented any instance, it automatically repeats the search. |
 
-RunPod may not offer the selected GPU on Secure Cloud. katago-gaas does not rent GPUs on Community Cloud.
+RunPod may not offer the selected GPU on Secure Cloud. In that case, katago-gaas does not repeat the search. katago-gaas does not rent GPUs on Community Cloud.
+
+If spare instances are enabled and a stopped instance has not yet been tried, katago-gaas tries that instance instead of repeating the search.
 
 Before changing the maximum rate, review the [rental criteria](settings.md#pricing-and-machine-requirements) and your budget.
 
@@ -51,7 +55,7 @@ Before changing the maximum rate, review the [rental criteria](settings.md#prici
 
 | Symptom or message | What to do |
 |---|---|
-| The instance never resumes, so katago-gaas rents a replacement instance every time | On either provider, an instance cannot resume if another user is using its GPU. If you [set up a spare instance with a different GPU](usage.md#use-spare-instances), katago-gaas can try it before renting a replacement instance. Disk charges apply to each instance even while it is stopped. |
+| The instance never resumes, so katago-gaas rents a replacement instance every time | On either provider, an instance cannot resume if another user is using its GPU. RunPod often rejects resume requests after an instance has been stopped for a few minutes. katago-gaas automatically rents a replacement, so you do not need to do anything. Check the `Response:` line in the log pane for the reason for the rejection. If you [set up a spare instance with a different GPU](usage.md#use-spare-instances), katago-gaas can try it before renting a replacement instance. Disk charges apply to each instance even while it is stopped. |
 | A stopped instance on vast.ai disappeared on its own | Check the log pane to see whether vast.ai rejected a resume request. Rejected requests remain queued. To prevent the instance from starting later and incurring charges, katago-gaas destroys it immediately, regardless of the spare instance setting. |
 | `Could not resume the instance. Another user may be using the GPU. Destroying the instance and renting a replacement.` | katago-gaas automatically destroys the instance and rents a replacement instance. Wait for KataGo setup to finish. |
 | On RunPod, you see `Insufficient funds to resume the instance. Add funds and start again` | katago-gaas cancels the operation and leaves the instance stopped. Add funds on the [Billing page](https://console.runpod.io/user/billing) and click **Start** again. |

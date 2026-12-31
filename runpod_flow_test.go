@@ -226,6 +226,8 @@ func TestRunPodResumeRefusedRentsNew(t *testing.T) {
 		t.Errorf("断られた後に状態を %d 回確かめています", n)
 	}
 	e.wantOutput("再開できませんでした")
+	e.wantOutput("応答: HTTP 400") // 断られた理由を記録に残す
+	e.wantOutput("There are not enough free GPUs on the host machine to start this pod.")
 	e.wantPod("pod1", "gone")
 	e.wantCreateCount(1)
 	e.wantPod(rpFirstNew, "RUNNING")
@@ -292,7 +294,8 @@ func TestRunPodStartNeverGetsSSH(t *testing.T) {
 	e.cfg.BootTimeoutSec = 60
 	e.cfg.SlowBootSec = 0 // 起動が遅くても借り直さない設定
 	wantRC(t, e.app.start(bg), 1)
-	e.wantCreateCount(1)
+	e.wantCreateCount(1) // 借りられたものが使えなかったときは、探し直さない
+	e.noOutput("もう一度探します")
 	if n := e.rp.count("GET", "/v2/catalog/datacenters"); n != 0 {
 		t.Errorf("場所の一覧を %d 回取得しています", n)
 	}
@@ -313,6 +316,13 @@ func TestRunPodStartNoAvailability(t *testing.T) {
 	e.wantOutput("RTX 3090 は、いま RunPod の Secure Cloud に空きがありません")
 	e.wantOutput(svcRunPod.NoOfferHint)
 	e.wantCreateCount(0)
+	// 空きの案内は短い間隔で変わるので、決めた回数だけ探し直してからあきらめる。
+	if n, want := e.rp.count("GET", "/v2/catalog/gpus"), 1+svcRunPod.RentRetries; n != want {
+		t.Errorf("候補を %d 回探しています, want %d", n, want)
+	}
+	if n := strings.Count(e.out.String(), "条件に合う GPU が見つかりませんでした"); n != 1 {
+		t.Errorf("あきらめたときの案内が %d 回出ています, want 1", n)
+	}
 	if mu := e.rp.mutations(); len(mu) != 0 {
 		t.Errorf("状態を変える要求が出ています: %v", mu)
 	}
@@ -323,7 +333,7 @@ func TestRunPodStartCreateRefused(t *testing.T) {
 	e := newRunPodEnv(t)
 	e.rp.force["create"] = scripted{400, string(readTestdata(t, "runpod_error_no_instances.json"))}
 	wantRC(t, e.app.start(bg), 1)
-	e.wantCreateCount(1)
+	e.wantCreateCount(1 + svcRunPod.RentRetries) // 断られるたびに探し直す
 	e.wantOutput("There are no longer any instances available")
 	e.wantOutput("借りられませんでした")
 	if _, ok := e.app.pendingLeft(time.Now()); ok {
